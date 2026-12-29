@@ -636,7 +636,7 @@ static uint64_t scan_app_roots(
             collect_app_bundles(root, app_dir_names(root), prio, seenCanon, cacheMap, runPaths, runBids, outTsv, newCacheTsv,
                             &cacheDirty, ignore_cache != 0, changed, changed_ctx);
 
-            // Depth-1 non-symlink, non-.app subdirectories (e.g. /Applications/Utilities)
+            // Depth-1 non-.app subdirectories (e.g. /Applications/Utilities), symlinked ones included
             DIR *d = opendir(root.fileSystemRepresentation);
             if (!d) continue;
             NSMutableArray<NSString *> *subdirs = [NSMutableArray array];
@@ -646,8 +646,8 @@ static uint64_t scan_app_roots(
                 NSString *nm = [NSString stringWithUTF8String:de->d_name];
                 if (!nm || [nm.lowercaseString hasSuffix:@".app"]) continue;
                 NSString *sub = [root stringByAppendingPathComponent:nm];
-                struct stat lst;
-                if (lstat(sub.fileSystemRepresentation, &lst) == 0 && S_ISDIR(lst.st_mode)) {
+                struct stat sub_st;
+                if (stat(sub.fileSystemRepresentation, &sub_st) == 0 && S_ISDIR(sub_st.st_mode)) {
                     [subdirs addObject:sub];
                 }
             }
