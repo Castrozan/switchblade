@@ -741,6 +741,7 @@ uint64_t switchblade_mac_open_app_url(const uint8_t *path, uint64_t path_len) {
         NSURL *url = [NSURL fileURLWithPath:pstr];
         NSWorkspaceOpenConfiguration *cfg = [NSWorkspaceOpenConfiguration configuration];
         cfg.activates = YES;
+        cfg.createsNewApplicationInstance = ![pstr hasPrefix:@"/System/Library/CoreServices/"];
         [[NSWorkspace sharedWorkspace] openApplicationAtURL:url configuration:cfg completionHandler:nil];
         return 1;
     }
