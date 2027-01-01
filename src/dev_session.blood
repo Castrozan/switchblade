@@ -79,16 +79,6 @@ priv fn dev_parse_scope(raw: str) -> SearchScope {
     if std.text.lower(std.text.trim(raw)) == "files" { SearchScope.Files } else { SearchScope.Root }
 }
 
-priv fn dev_clip_filter_name(f: ClipFilter) -> str {
-    match f {
-        ClipFilter.All => "all"
-        ClipFilter.Pinned => "pinned"
-        ClipFilter.Links => "links"
-        ClipFilter.Code => "code"
-        ClipFilter.Images => "images"
-    }
-}
-
 priv fn dev_parse_clip_filter(raw: str) -> ClipFilter {
     match std.text.lower(std.text.trim(raw)) {
         "pinned" => ClipFilter.Pinned,
@@ -117,7 +107,7 @@ pub fn DevSessionSnapshot.encode_tsv(s: DevSessionSnapshot) -> str {
     buf.push_str("v\t1\n")
     buf.push_str("mode\t${ctl_mode_name(s.mode)}\n")
     buf.push_str("scope\t${dev_scope_name(s.scope)}\n")
-    buf.push_str("clip_filter\t${dev_clip_filter_name(s.clip_filter)}\n")
+    buf.push_str("clip_filter\t${clip_filter_slug(s.clip_filter)}\n")
     buf.push_str("query\t")
     tsv_push_escaped(mut buf, s.query)
     buf.push_str("\n")

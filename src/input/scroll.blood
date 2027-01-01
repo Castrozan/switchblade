@@ -235,6 +235,11 @@ pub fn ListViewport.row_y(v: ListViewport, y: f32, idx: u64) -> f32 {
     v.top + v.row_top(idx) - snap_scroll_y(y)
 }
 
+@budget(max_heap_allocs: 0)
+pub fn ListViewport.row_pill(v: ListViewport, y: f32, idx: u64) -> ui.Rect {
+    ui.Rect.new(ROW_PILL_X, v.row_y(y, idx), ROW_PILL_W, v.row_h)
+}
+
 /// First row any part of which shows at scroll `y`.
 @budget(max_heap_allocs: 0)
 pub fn ListViewport.first_row(v: ListViewport, y: f32) -> u64 {

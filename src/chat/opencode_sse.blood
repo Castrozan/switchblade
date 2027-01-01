@@ -502,11 +502,6 @@ priv fn oc_parse_first_perm(raw: str) -> Option<(str, str)> {
     .None
 }
 
-priv fn ocs_grad_contains(items: Vec<str>, sid: str) -> bool {
-    for i in 0..items.len() { if items[i] == sid { return true } }
-    false
-}
-
 /// Parse `/api/session` + optional `/api/session/active` JSON payloads into up to 24 filtered rows
 /// (skipping sub-sessions, archived entries, and un-graduated `ses_switchblade_quick_*` slots).
 /// Newly discovered titled quick sessions are appended to `graduated` (capped at 32).
@@ -537,12 +532,12 @@ priv fn oc_parse_session_list(
         let trimmed_title = std.text.trim(json_str(it, "title"))
         if sid.starts_with("ses_switchblade_quick_") {
             let grad = if trimmed_title.len() > 0 && trimmed_title != "Switchblade Chat" {
-                if !ocs_grad_contains(graduated, sid) {
+                if !graduated.contains(sid) {
                     graduated.push(sid.clone())
                 }
                 true
             } else {
-                ocs_grad_contains(graduated, sid)
+                graduated.contains(sid)
             }
             if !grad { continue }
         }

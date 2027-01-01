@@ -347,19 +347,14 @@ priv fn clip_reconcile_paste_stack(mut h: ClipboardHistory) {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn clip_sat_add(a: u64, b: u64) -> u64 {
-    if b > std.u64.MAX - a { std.u64.MAX } else { a + b }
-}
-
-@budget(max_heap_allocs: 0)
 priv fn clip_entry_bytes(e: ClipEntry) -> u64 {
-    let total = clip_sat_add(e.text.len(), e.ocr_text.len())
-    total = clip_sat_add(total, e.image_path.len())
-    total = clip_sat_add(total, e.image_bytes)
-    total = clip_sat_add(total, e.link_meta.thumb_path.len())
-    total = clip_sat_add(total, e.link_meta.avatar_path.len())
-    total = clip_sat_add(total, e.rtf.len())
-    clip_sat_add(total, e.html.len())
+    let total = std.u64.saturating_add(e.text.len(), e.ocr_text.len())
+    total = std.u64.saturating_add(total, e.image_path.len())
+    total = std.u64.saturating_add(total, e.image_bytes)
+    total = std.u64.saturating_add(total, e.link_meta.thumb_path.len())
+    total = std.u64.saturating_add(total, e.link_meta.avatar_path.len())
+    total = std.u64.saturating_add(total, e.rtf.len())
+    std.u64.saturating_add(total, e.html.len())
 }
 
 /// Approximate unpinned `(count, bytes)` across text, OCR text, PNG file bytes, paths and cached link art.
@@ -370,7 +365,7 @@ priv fn clip_unpinned_stats(items: Vec<ClipEntry>) -> (u64, u64) {
     for e in items {
         if !e.pinned {
             n = n + 1
-            total = clip_sat_add(total, clip_entry_bytes(e))
+            total = std.u64.saturating_add(total, clip_entry_bytes(e))
         }
     }
     (n, total)
@@ -614,7 +609,7 @@ pub fn ClipboardHistory.filter_by_at(h: ClipboardHistory, query: str, filt: Clip
 /// clock matches `tz_offset_s` at `now_s` (so synthetic fixed offsets in callers stay honored).
 pub fn ClipboardHistory.filter_by_local(h: ClipboardHistory, query: str, filt: ClipFilter, now_s: i64, tz_offset_s: i64) -> Vec<u64> needs { std.sys.Clock } {
     let parsed = clip_parse_search_query(query)
-    let use_clock_tz = parsed.date != ClipDateFilter.Any && clip_local_offset_at(now_s, tz_offset_s) == tz_offset_s
+    let use_clock_tz = parsed.date != ClipDateFilter.Any && dt_local_offset_at(now_s, tz_offset_s) == tz_offset_s
     let pinned: Vec<u64> = Vec.new()
     let rest: Vec<u64> = Vec.new()
     for i: u64 in 0..h.items.len() {

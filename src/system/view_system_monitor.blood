@@ -18,11 +18,6 @@ priv fn sysmon_stat_rect(idx: u64, battery: bool) -> ui.Rect {
     ui.Rect.new(SPINE_X + idx.to_f32() * (w + SYSMON_BAND_GAP), PANEL_H - FOOTER_H - SYSMON_BAND_GAP - h, w, h)
 }
 
-@budget(max_heap_allocs: 0)
-priv fn sysmon_alpha(c: ui.Color, a: f32) -> ui.Color {
-    ui.Color { r: c.r, g: c.g, b: c.b, a }
-}
-
 /// A midpoint quadratic's maximum deviation from its chord is half the control offset.
 /// With k equal intervals that falls by k². At most 3 × 60 × 11 × 2 = 3960 triangles
 /// (4096 available), with ≤0.3 pt error even at a full-height reversal.
@@ -33,7 +28,7 @@ priv fn sysmon_emit_spark(mut vs: LauncherViewState, r: ui.Rect, vals: Vec<f32>,
     let base = r.bottom()
     let ys: Vec<f32> = [base - clamp_unit(vals[i]) * r.h for i: u64 in 0..n]
     let alpha: f32 = if vs.th.mode is Theme.Dark { 0.24 } else { 0.18 }
-    let clear = sysmon_alpha(col, 0.0)
+    let clear = stock_alpha(col, 0.0)
     let sharp = ui.TRI_SHARP_AB | ui.TRI_SHARP_BC | ui.TRI_SHARP_CA
     let x = r.x
     let y = ys[0]
@@ -54,8 +49,8 @@ priv fn sysmon_emit_spark(mut vs: LauncherViewState, r: ui.Rect, vals: Vec<f32>,
             // Use identical vertices and exact top-left coverage under the antialiased stroke.
             // Absolute-height alpha keeps both triangles on one gradient, even at a vertical rise.
             if fill {
-                let left = sysmon_alpha(col, alpha * (base - y) / r.h)
-                let right = sysmon_alpha(col, alpha * (base - ny) / r.h)
+                let left = stock_alpha(col, alpha * (base - y) / r.h)
+                let right = stock_alpha(col, alpha * (base - ny) / r.h)
                 if ny < base {
                     vs.buffers.tris.push(ui.tri_inst(x, y, nx, ny, nx, base, left, right, clear, vs.fade, ui.NO_CLIP, sharp))
                 }

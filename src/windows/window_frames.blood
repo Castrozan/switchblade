@@ -155,10 +155,6 @@ priv fn win_cocoa_to_ax(r: ui.Rect, primary_h: f32) -> ui.Rect {
     win_ax_to_cocoa(r, primary_h)
 }
 
-priv fn win_parse_f32(s: str, fallback: f32) -> f32 {
-    (std.num.parse_f64(std.text.trim(s)) ?? fallback.to_f64()).to_f32()
-}
-
 /// Parse a WINFRAME_V1 TSV payload: validate the header and PRIMARY, convert each SCR's AppKit
 /// frame/visibleFrame to AX, sort displays by (frame.x, frame.y), and read the optional TARGET.
 priv fn win_geometry_parse_tsv(raw: str) -> Option<WinGeometry> {
@@ -180,15 +176,15 @@ priv fn win_geometry_parse_tsv(raw: str) -> Option<WinGeometry> {
             primary_h = std.num.parse_f64(f[1]) ?? 0.0
             has_primary = true
         } else if tag == "SCR" && f.len() >= 11 {
-            let fx = win_parse_f32(f[2], 0.0)
-            let fy = win_parse_f32(f[3], 0.0)
-            let fw = win_parse_f32(f[4], 0.0)
-            let fh = win_parse_f32(f[5], 0.0)
-            let vx = win_parse_f32(f[6], 0.0)
-            let vy = win_parse_f32(f[7], 0.0)
-            let vw = win_parse_f32(f[8], 0.0)
-            let vh = win_parse_f32(f[9], 0.0)
-            let sc = win_parse_f32(f[10], 1.0)
+            let fx = glass_parse_f32(f[2], 0.0)
+            let fy = glass_parse_f32(f[3], 0.0)
+            let fw = glass_parse_f32(f[4], 0.0)
+            let fh = glass_parse_f32(f[5], 0.0)
+            let vx = glass_parse_f32(f[6], 0.0)
+            let vy = glass_parse_f32(f[7], 0.0)
+            let vw = glass_parse_f32(f[8], 0.0)
+            let vh = glass_parse_f32(f[9], 0.0)
+            let sc = glass_parse_f32(f[10], 1.0)
             let ph = primary_h.to_f32()
             let frame_ax = win_cocoa_to_ax(ui.Rect.new(fx, fy, fw, fh), ph)
             let visible_ax = win_cocoa_to_ax(ui.Rect.new(vx, vy, vw, vh), ph)
@@ -197,10 +193,10 @@ priv fn win_geometry_parse_tsv(raw: str) -> Option<WinGeometry> {
             let pid = std.num.parse_u64(f[1]) ?? 0
             let wid = std.num.parse_u64(f[2]) ?? 0
             if pid > 0 {
-                let ax_x = win_parse_f32(f[3], 0.0)
-                let ax_y = win_parse_f32(f[4], 0.0)
-                let ax_w = win_parse_f32(f[5], 0.0)
-                let ax_h = win_parse_f32(f[6], 0.0)
+                let ax_x = glass_parse_f32(f[3], 0.0)
+                let ax_y = glass_parse_f32(f[4], 0.0)
+                let ax_w = glass_parse_f32(f[5], 0.0)
+                let ax_h = glass_parse_f32(f[6], 0.0)
                 let fs = (std.num.parse_u64(f[7]) ?? 0) != 0
                 let min = (std.num.parse_u64(f[8]) ?? 0) != 0
                 let app = std.text.trim(f[9])

@@ -84,15 +84,6 @@ priv fn stock_net_spec(sym_upper: str, range_code: u64, use_fallback: bool) -> H
     }
 }
 
-priv fn stock_get_obj(parent: std.json.Value, key: str) -> Option<std.json.Value> {
-    let sub = json_get(parent, key) ?? return .None
-    if sub is std.json.Value.Object { .. } {
-        .Some(sub)
-    } else {
-        .None
-    }
-}
-
 priv fn stock_first_obj(parent: std.json.Value, key: str) -> Option<std.json.Value> {
     let arr = json_get(parent, key) ?? return .None
     match arr {
@@ -170,9 +161,9 @@ priv fn stock_push_points_csv(mut out: std.bytes.Bytes, raw_pts: Vec<i64>) {
 priv fn stock_parse_chart_json(raw: str, sym_upper: str, range_code: u64) -> Option<str> {
     let root = json_parse(raw) ?? return .None
     if !(root is std.json.Value.Object { .. }) { return .None }
-    let chart = stock_get_obj(root, "chart") ?? return .Some(stock_err_tsv(sym_upper, range_code, "Ticker not found"))
+    let chart = wx_json_obj_at(root, "chart") ?? return .Some(stock_err_tsv(sym_upper, range_code, "Ticker not found"))
     let first = stock_first_obj(chart, "result") ?? return .Some(stock_err_tsv(sym_upper, range_code, "Ticker not found"))
-    let meta = stock_get_obj(first, "meta") ?? return .Some(stock_err_tsv(sym_upper, range_code, "Ticker not found"))
+    let meta = wx_json_obj_at(first, "meta") ?? return .Some(stock_err_tsv(sym_upper, range_code, "Ticker not found"))
 
     let price_c = stock_to_cents_key(meta, "regularMarketPrice") ?? return .Some(stock_err_tsv(sym_upper, range_code, "No market price"))
 
@@ -222,7 +213,7 @@ priv fn stock_parse_chart_json(raw: str, sym_upper: str, range_code: u64) -> Opt
 
     let is_intraday = stock_range_from_code(range_code) is StockRange.D1
     let raw_pts: Vec<i64> = []
-    if stock_get_obj(first, "indicators") is .Some(ind) {
+    if wx_json_obj_at(first, "indicators") is .Some(ind) {
         if stock_first_obj(ind, "quote") is .Some(q0) {
             if json_get(q0, "close") is .Some(std.json.Value.List { items }) {
                 for i in 0..items.len() {

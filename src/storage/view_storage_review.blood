@@ -48,7 +48,7 @@ priv fn render_storage_review(mut vs: LauncherViewState, st: LauncherState, scro
     let home = storage_home(st)
     let bounds = ui.slab.clip_to(clip, lv.clip(scroll, 0.0, PANEL_W))
     for i: u64 in lv.first_row(scroll)..lv.end_row(scroll) {
-        let row = storage_review_row(lv, scroll, i)
+        let row = lv.row_pill(scroll, i)
         let sel = st.selected == i
         view_emit_row_frame(mut vs, st.panel.glass, row.y, bounds, row: i, selected: sel, h: row.h)
         let mark = c.marks[i]
@@ -70,10 +70,6 @@ priv fn render_storage_review(mut vs: LauncherViewState, st: LauncherState, scro
     }
     let note = if c.failed { "Check permissions or rescan changed items" } else { "Space is freed when you empty Trash" }
     view_emit_footer(mut vs, FooterLeft { symbol: "trash", label: note }, st.overlay.toast, hints, clip)
-}
-
-priv fn storage_review_row(lv: ListViewport, scroll: f32, i: u64) -> ui.Rect {
-    ui.Rect.new(ROW_PILL_X, lv.row_y(scroll, i), ROW_PILL_W, lv.row_h)
 }
 
 priv fn storage_review_path(path: str, max_w: f32) -> str needs { TextMeasure } {

@@ -358,20 +358,12 @@ pub fn UsageStore.reset_all(mut u: UsageStore) {
     u.aff_keys = Map.new()
 }
 
-priv fn usage_lookup_migration(key: str, pairs: Vec<(str, str)>) -> Option<str> {
-    for pair in pairs {
-        let (old_k, new_k) = pair
-        if key == old_k && old_k != new_k { return .Some(new_k.clone()) }
-    }
-    .None
-}
-
 /// Rewrite `(legacy_key, canonical_key)` pairs in global frecency and query affinity rows.
 pub fn UsageStore.migrate_legacy_keys(mut u: UsageStore, pairs: Vec<(str, str)>) -> bool {
     if pairs.len() == 0 { return false }
     let changed = false
     for i: u64 in 0..u.stats.len() {
-        if usage_lookup_migration(u.stats[i].key, pairs) is .Some(nk) {
+        if override_lookup_migration(u.stats[i].key, pairs) is .Some(nk) {
             u.stats[i].key = nk
             changed = true
         }
@@ -379,7 +371,7 @@ pub fn UsageStore.migrate_legacy_keys(mut u: UsageStore, pairs: Vec<(str, str)>)
     let merged_affs: Vec<QueryAffinity> = []
     for i: u64 in 0..u.affs.len() {
         let a = u.affs[i]
-        let k = match usage_lookup_migration(a.key, pairs) {
+        let k = match override_lookup_migration(a.key, pairs) {
             .Some(nk) => { changed = true; nk }
             .None => a.key.clone()
         }

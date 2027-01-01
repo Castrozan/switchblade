@@ -160,15 +160,10 @@ priv fn occ_alloc_id(mut s: OcNetState) -> u64 {
     id
 }
 
-priv fn occ_has_str(items: Vec<str>, target: str) -> bool {
-    for i in 0..items.len() { if items[i] == target { return true } }
-    false
-}
-
 priv fn occ_drop_str(mut items: Vec<str>, target: str) { items.retain(|v: str| -> bool { v != target }) }
 
 priv fn occ_sync_graduated(mut s: OcNetState, sid: str) {
-    if sid.len() == 0 || occ_has_str(s.graduated_sids, sid) { return () }
+    if sid.len() == 0 || s.graduated_sids.contains(sid) { return () }
     if s.graduated_sids.len() >= OC_GRADUATED_SLOTS { let _ = (try s.graduated_sids.remove(0)).ok() }
     s.graduated_sids.push(sid.clone())
     oc_sse_mark_graduated(mut s.sse_dec, sid)
@@ -177,7 +172,7 @@ priv fn occ_sync_graduated(mut s: OcNetState, sid: str) {
 priv fn occ_rollback_graduated(mut s: OcNetState, sid: str) {
     occ_drop_str(mut s.graduated_sids, sid)
     oc_sse_unmark_graduated(mut s.sse_dec, sid)
-    if sid.len() > 0 && !occ_has_str(s.created_sids, sid) { s.created_sids.push(sid.clone()) }
+    if sid.len() > 0 && !s.created_sids.contains(sid) { s.created_sids.push(sid.clone()) }
 }
 
 priv fn occ_clear_waiting(mut s: OcNetState, sid: str) {
@@ -243,7 +238,7 @@ priv fn occ_flush_deferred(mut s: OcNetState, target: str, env: OcEnv, mut out: 
     }
     for i in 0..run.len() {
         match run[i] {
-            OcDeferredOp.Delete { sid } => if !occ_has_str(s.graduated_sids, sid) { let _ = occ_send(mut s, env, false, "DELETE", "/api/session/$sid", "", 2500, 0, "application/json", OcOpKind.Delete { sid: sid.clone() }, mut out) }
+            OcDeferredOp.Delete { sid } => if !s.graduated_sids.contains(sid) { let _ = occ_send(mut s, env, false, "DELETE", "/api/session/$sid", "", 2500, 0, "application/json", OcOpKind.Delete { sid: sid.clone() }, mut out) }
             OcDeferredOp.Unrestrict { sid } => { let _ = occ_send(mut s, env, false, "PATCH", "/api/session/$sid", "{\"permissions\":$OC_READ_ONLY_PERMS_JSON}", 2500, 0, "application/json", OcOpKind.Unrestrict, mut out) }
             OcDeferredOp.Graduate { sid, title, dir } => occ_send_graduate(mut s, sid, title, dir, true, env, mut out)
         }

@@ -184,13 +184,6 @@ priv fn ext_slug_valid(s: str) -> bool {
     true
 }
 
-/// RFC-3986 unreserved percent-encoding (`[A-Za-z0-9-._~]` stay literal; all other UTF-8 bytes encode as `%XX`).
-priv fn ext_percent_encode_rfc3986(raw: str) -> str {
-    let out: str = ""
-    std.enc.push_percent(mut out, raw, std.enc.PercentSet.Component)
-    out
-}
-
 priv fn ext_applescript_escape(raw: str) -> str {
     let buf = std.bytes.Bytes.with_capacity(raw.len() + 8)
     for i: u64 in 0..raw.len() {
@@ -292,7 +285,7 @@ priv fn ext_replace_tokens(template: str, vals: ExtTokenValues) -> str {
 
 /// Expand `{arg}`, `{<arg_name>}`, `{query}`, `{selection}`, `{clipboard}` in a URL template with RFC-3986 encoding.
 priv fn ext_expand_url(template: str, ctx: ExtSubstContext) -> str {
-    ext_replace_tokens(template, ExtTokenValues { arg_val: ext_percent_encode_rfc3986(ctx.arg), arg_name: ctx.arg_name.clone(), sel_val: ext_percent_encode_rfc3986(ctx.selection), clip_val: ext_percent_encode_rfc3986(ctx.clipboard) })
+    ext_replace_tokens(template, ExtTokenValues { arg_val: quicklink_percent_encode(ctx.arg), arg_name: ctx.arg_name.clone(), sel_val: quicklink_percent_encode(ctx.selection), clip_val: quicklink_percent_encode(ctx.clipboard) })
 }
 
 priv fn ext_is_exact_arg_token(elem: str, arg_name: str) -> bool {

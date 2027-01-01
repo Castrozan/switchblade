@@ -121,7 +121,7 @@ priv fn occ_handle_rest(mut s: OcNetState, infl: OcInflight, ev: HttpEvent, env:
         }
         OcOpKind.CreateSession { ask, is_retry_404 } => {
             if ok || st == 409 {
-                if !occ_has_str(s.created_sids, ask.sid) { s.created_sids.push(ask.sid.clone()) }
+                if !s.created_sids.contains(ask.sid) { s.created_sids.push(ask.sid.clone()) }
                 occ_emit(mut s, mut out, 0, OcEvent.SessionLifecycle { sid: ask.sid.clone(), created: true })
                 if occ_ask_current(s, ask) {
                     let next = OcAskSpec { needs_create: false, can_retry_404: false, ..ask.clone() }
@@ -223,14 +223,14 @@ priv struct OcAsk { sid: str, dir: str, prompt: str, extra: str }
 priv fn occ_ask(mut s: OcNetState, req: OcAsk, is_command: bool, env: OcEnv) -> Vec<OcEffect> {
     let out: Vec<OcEffect> = []
     if !oc_sid_is_valid(req.sid) || req.prompt.len() == 0 { return out }
-    let is_quick = req.sid.starts_with("ses_switchblade_") && !occ_has_str(s.graduated_sids, req.sid)
+    let is_quick = req.sid.starts_with("ses_switchblade_") && !s.graduated_sids.contains(req.sid)
     oc_sse_begin_turn(mut s.sse_dec, req.sid, true)
     occ_prune_stale(mut s)
     let prev_wait = if s.waiting_ask is .Some(wa) && wa.sid != req.sid { wa.sid.clone() } else { "" }
     occ_clear_waiting(mut s, "")
     if prev_wait.len() > 0 { occ_flush_deferred(mut s, prev_wait, env, mut out) }
     if s.sse_op_id == 0 { occ_sse_open(mut s, env, false, mut out) }
-    let needs_create = is_quick && !occ_has_str(s.created_sids, req.sid)
+    let needs_create = is_quick && !s.created_sids.contains(req.sid)
     let ask = OcAskSpec {
         sid: req.sid.clone(), dir: if req.dir.len() > 0 { req.dir.clone() } else { env.home.clone() },
         prompt: req.prompt.clone(), create_extra: req.extra.clone(), is_quick, is_command,
@@ -358,7 +358,7 @@ priv fn oc_net_interrupt(mut s: OcNetState, sid: str, env: OcEnv) -> Vec<OcEffec
 
 /// Delete an un-graduated `ses_switchblade_*` session (forgetting `created_sids` only on 2xx/404).
 priv fn oc_net_delete(mut s: OcNetState, sid: str, env: OcEnv) -> Vec<OcEffect> {
-    if !oc_sid_is_valid(sid) || !sid.starts_with("ses_switchblade_") || occ_has_str(s.graduated_sids, sid) { return [] }
+    if !oc_sid_is_valid(sid) || !sid.starts_with("ses_switchblade_") || s.graduated_sids.contains(sid) { return [] }
     if s.sse_dec.active_sid == sid {
         s.sse_dec.streaming = false
         s.sse_dec.prompt_pending = false
@@ -396,7 +396,7 @@ priv fn oc_net_unrestrict(mut s: OcNetState, sid: str, env: OcEnv) -> Vec<OcEffe
 priv fn oc_net_graduate(mut s: OcNetState, sid: str, title: str, dir: str, env: OcEnv) -> Vec<OcEffect> {
     if !oc_sid_is_valid(sid) { return [] }
     let out: Vec<OcEffect> = []
-    if sid.starts_with("ses_switchblade_") && !occ_has_str(s.graduated_sids, sid) && (title.len() > 0 || dir.len() > 0) {
+    if sid.starts_with("ses_switchblade_") && !s.graduated_sids.contains(sid) && (title.len() > 0 || dir.len() > 0) {
         occ_sync_graduated(mut s, sid)
         let was_s = s.sse_dec.streaming
         s.sse_dec.streaming = false

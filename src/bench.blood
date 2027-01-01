@@ -47,12 +47,6 @@ priv fn bench_print(msg: str) needs { std.os.Libc } {
     let _ = std.os.print("$msg\n") ?? ()
 }
 
-priv fn bench_pad(s: str, width: u64) -> str {
-    let out = s.clone()
-    while out.len() < width { out.push(" ") }
-    out
-}
-
 priv fn match_class_name(c: MatchClass) -> str {
     match c {
         MatchClass.Exact => "Exact"
@@ -97,9 +91,9 @@ priv fn run_explain(home: str, custom_roots: Vec<str>, query: str) -> u8 needs {
         let rc = r.receipt
         let post = rc.prior_cb + rc.health_cb + rc.frecency_cb + rc.lexical_cb + rc.affinity_cb
         let num = i + 1
-        let tcol = bench_pad(r.title, 26)
-        let kcol = bench_pad(r.kind_label, 12)
-        let ccol = bench_pad(match_class_name(rc.class), 10)
+        let tcol = ma_pad_r(r.title, 26)
+        let kcol = ma_pad_r(r.kind_label, 12)
+        let ccol = ma_pad_r(match_class_name(rc.class), 10)
         let sub_s = if r.subtitle.len() > 0 { " [${r.subtitle}]" } else { "" }
         let run_s = if r.is_running { " ●" } else { "" }
         bench_print("  #$num $tcol $kcol S${rc.stratum} $ccol post=$post (pri=${rc.prior_cb} hlt=${rc.health_cb} frc=${rc.frecency_cb} lex=${rc.lexical_cb} aff=${rc.affinity_cb}) hl=${rc.hl_mask64}$run_s$sub_s")
@@ -153,10 +147,10 @@ priv fn bench_root_query(
     let terms = split_query_terms(query)
     let fstat = if terms.len() > 0 { search_files_two_phase(idx, terms, false, 1, 5) } else { FileSearchTwoPhase { hits: [], stage1_survivors: 0, stage2_dp_rows: 0 } }
     let (p50, top1, top_cls, top_s) = bench_root_query_p50(cat, idx, cmds, emojis, qls, usage, overrides, query, now_s, rounds)
-    let q_col = bench_pad(if query.len() == 0 { "<empty>" } else { query }, 14)
-    let us_col = bench_pad("$p50 us", 10)
-    let t_col = bench_pad(top1, 22)
-    let c_col = bench_pad("S$top_s/$top_cls", 13)
+    let q_col = ma_pad_r(if query.len() == 0 { "<empty>" } else { query }, 14)
+    let us_col = ma_pad_r("$p50 us", 10)
+    let t_col = ma_pad_r(top1, 22)
+    let c_col = ma_pad_r("S$top_s/$top_cls", 13)
     bench_print("  $q_col p50=$us_col #1=$t_col $c_col (files: s1=${fstat.stage1_survivors} dp=${fstat.stage2_dp_rows})")
 }
 

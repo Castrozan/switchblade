@@ -406,7 +406,7 @@ priv fn app_oc_flush(mut st: LauncherState, host: HostHandle, now_ns: u64) needs
                 // while still recording the server-side graduation in the session switcher.
                 let kept: Vec<OcEvent> = []
                 for ev in move evs {
-                    if ev is OcEvent.Graduated { sid, title, dir_base } && occ_has_str(failed_launches, sid) {
+                    if ev is OcEvent.Graduated { sid, title, dir_base } && failed_launches.contains(sid) {
                         let upd_ms = chat_next_graduated_ms(st.live.oc_sessions)
                         let _ = oc_sessions_upsert_graduated(mut st.live.oc_sessions, sid, title, dir_base, upd_ms)
                     } else {

@@ -295,14 +295,14 @@ priv fn run_benchmarks_screens(as_json: bool) -> u8 needs { AppServices, ui.Wind
         bench_print("  boot_demo=${boot_demo_us}us  root_40k_4q=${root_40k_type_4q_us}us  clip_500_filter=${clipboard_500_filter_us}us  wx_cold_mesh=${wx_cold}us  wx_warm_sync=${wx_warm}us")
         bench_print("  mode            enter_us  cold_us  warm_ns  filter_us  arrow_us  scroll_us  actions_us  present_us")
         for r in report.screens {
-            let m = bench_pad(r.mode, 15)
-            let e = bench_pad("${r.enter_us}", 9)
-            let c = bench_pad("${r.cold_encode_us}", 8)
-            let w = bench_pad("${r.warm_encode_ns}", 8)
-            let f = bench_pad("${r.filter_us}", 10)
-            let a = bench_pad("${r.arrow_us}", 9)
-            let s = bench_pad("${r.scroll_us}", 10)
-            let k = bench_pad("${r.actions_us}", 11)
+            let m = ma_pad_r(r.mode, 15)
+            let e = ma_pad_r("${r.enter_us}", 9)
+            let c = ma_pad_r("${r.cold_encode_us}", 8)
+            let w = ma_pad_r("${r.warm_encode_ns}", 8)
+            let f = ma_pad_r("${r.filter_us}", 10)
+            let a = ma_pad_r("${r.arrow_us}", 9)
+            let s = ma_pad_r("${r.scroll_us}", 10)
+            let k = ma_pad_r("${r.actions_us}", 11)
             bench_print("  $m $e $c $w $f $a $s $k ${r.present_offscreen_us}")
         }
     }

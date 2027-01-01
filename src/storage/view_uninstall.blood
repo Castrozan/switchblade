@@ -13,15 +13,11 @@ priv fn uninstall_viewport(u: UninstallState) -> ListViewport {
     ListViewport { top: UNINSTALL_TOP, h: bottom - UNINSTALL_TOP, row_h: ROW_H, count: u.row_count() }
 }
 
-priv fn uninstall_rect(lv: ListViewport, sy: f32, i: u64) -> ui.Rect {
-    ui.Rect.new(ROW_PILL_X, lv.row_y(sy, i), ROW_PILL_W, lv.row_h)
-}
-
 priv fn uninstall_hit(u: UninstallState, px: f32, py: f32, sy: f32) -> Option<u64> {
     if !(u.status is UninstallStatus.Ready) { return .None }
     let lv = uninstall_viewport(u)
     let i = lv.hit(py, sy) ?? return .None
-    if hit_test_rect(uninstall_rect(lv, sy, i), 0.0, px, py) { .Some(i) } else { .None }
+    if hit_test_rect(lv.row_pill(sy, i), 0.0, px, py) { .Some(i) } else { .None }
 }
 
 priv fn uninstall_summary(u: UninstallState) -> str {
@@ -127,7 +123,7 @@ priv fn render_uninstall_view(mut vs: LauncherViewState, st: LauncherState, sy: 
         let lv = uninstall_viewport(u)
         let list_clip = lv.clip(sy, 0.0, PANEL_W)
         for i: u64 in lv.first_row(sy)..lv.end_row(sy) {
-            uninstall_draw_row(mut vs, st, uninstall_rect(lv, sy, i), i, list_clip)
+            uninstall_draw_row(mut vs, st, lv.row_pill(sy, i), i, list_clip)
         }
         view_emit_list_scrollbar(mut vs, lv, PANEL_W - SCROLLBAR_X_INSET, sy, vs.sb_alpha, clip)
         if uninstall_has_detail(u) {
@@ -150,7 +146,7 @@ priv fn ui_emit_uninstall(st: LauncherState, vs: LauncherViewState, crisp: ui.Re
     let lv = uninstall_viewport(u)
     for i: u64 in 0..lv.count {
         let item = u.row(i)
-        let row = UiElement.list_row(i, uninstall_row_label(u, i, item), uninstall_rect(lv, st.scroll_y, i), crisp, i == st.selected, vs.hover_row,
+        let row = UiElement.list_row(i, uninstall_row_label(u, i, item), lv.row_pill(st.scroll_y, i), crisp, i == st.selected, vs.hover_row,
             role: UiRole.Switch, subtitle: uninstall_row_kind(u, i, item, st.platform), value: uninstall_row_size(u, i, item), checked: .Some(item.checked))
         row.disabled = !(u.status is UninstallStatus.Ready)
         els.push(row)
