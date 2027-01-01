@@ -248,7 +248,6 @@ pub struct ChatLine {
     pub spans: Vec<ChatSpan>
     pub is_user_header: bool
     pub in_fence: bool
-    pub fence_idx: u32
     pub is_fence_header: bool
     pub fence_lang: str
 }

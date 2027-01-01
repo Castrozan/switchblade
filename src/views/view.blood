@@ -616,7 +616,7 @@ priv fn render_launcher(
             false
         }
         ViewMode.Dictionary => {
-            render_dictionary_view(mut vs, st.panel.glass, st.dict, st.query, st.input.query_w, sy, options, st.overlay.actions, st.overlay.toast, full_clip)
+            render_dictionary_view(mut vs, st.dict, st.query, st.input.query_w, sy, options, st.overlay.actions, st.overlay.toast, full_clip)
             false
         }
         ViewMode.Timers => {

@@ -117,7 +117,6 @@ test "Root widget strip is unboxed at rest, drops the progress line, and separat
         ongoing: true,
         icon_ink: Ink.AccentSoft,
         live_until_s: 1600,
-        span_from_s: 1000,
         progress: 0.4,
         action: WidgetAction.TimerToggle,
     }

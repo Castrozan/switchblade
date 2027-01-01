@@ -142,7 +142,7 @@ priv fn app_resolve_frontmost_app(st: LauncherState, host: HostHandle) -> (str, 
     }
 }
 
-priv fn app_hide_running_app(host: HostHandle, a: AppRecord) -> bool needs { Apps } {
+priv fn app_hide_running_app(a: AppRecord) -> bool needs { Apps } {
     let target = if a.path.len() > 0 { a.path.clone() } else { a.bundle_id.clone() }
     if target.len() == 0 { return false }
     host_app_lifecycle(target, AppLifecycleVerb.Hide)
@@ -241,7 +241,7 @@ priv fn app_run_desktop_system_cmd(
         for idx in plan.indices {
             if live_io {
                 let a = st.catalog.cat.apps[idx].clone()
-                if app_hide_running_app(host, a) { acted = acted + 1 }
+                if app_hide_running_app(a) { acted = acted + 1 }
             } else {
                 acted = acted + 1
             }

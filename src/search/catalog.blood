@@ -12,8 +12,6 @@ pub struct AppRecord {
     pub title: str
     pub title_lower: str
     pub ws_mask: u64
-    pub char_mask: u64
-    pub bigram_mask: u64
     pub alts: Vec<str>
     pub alts_lower: Vec<str>
     pub alts_ws: Vec<u64>
@@ -64,7 +62,6 @@ priv struct CatAppInput { path: str, canon_path: str, parent_dir: str, bundle_id
 
 priv fn cat_make_app(input: CatAppInput, root_prio: u8, has_icon: bool, is_running: bool, mtime_s: i64, home: str) -> AppRecord {
     let title_lower = idx_lower(input.title)
-    let (cm, bm) = ascii_masks(title_lower)
     let ws = compute_word_starts(input.title)
     let alts: Vec<str> = []
     let alts_lower: Vec<str> = []
@@ -103,8 +100,6 @@ priv fn cat_make_app(input: CatAppInput, root_prio: u8, has_icon: bool, is_runni
         title: input.title.clone(),
         title_lower,
         ws_mask: ws,
-        char_mask: cm,
-        bigram_mask: bm,
         alts,
         alts_lower,
         alts_ws,

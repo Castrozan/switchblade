@@ -56,7 +56,6 @@ pub struct ActiveWidget {
     pub ongoing: bool = false
     pub icon_ink: Ink = Ink.Quiet
     pub live_until_s: i64 = 0
-    pub span_from_s: i64 = 0
     pub progress: f32 = -1.0
     pub icon_kind: u8 = ICON_SF_SYMBOL
     pub action: WidgetAction = WidgetAction.None
@@ -272,7 +271,6 @@ priv fn build_now_playing_widget(np: NowPlayingState, now_s: i64) -> Option<Acti
             ongoing: playing,
             icon_ink: Ink.AccentSoft,
             live_until_s: if playing { NowPlayingState.ends_at_s(np) } else { 0 },
-            span_from_s: if playing && np.dur_ms > 0 { np.synced_s - (np.pos_ms / 1000) } else { 0 },
             progress: NowPlayingState.progress(np, now_s),
             icon_kind: if has_art { ICON_IMAGE_FILE } else { ICON_SF_SYMBOL },
             action: WidgetAction.MediaToggle,
@@ -416,7 +414,6 @@ priv fn build_active_root_widgets(
                                 ongoing: true,
                                 icon_ink: if left <= 10 { Ink.Warn } else { Ink.AccentSoft },
                                 live_until_s: it.ends_s,
-                                span_from_s: it.started_s,
                                 progress: timer_item_progress(it, now_s),
                                 action: WidgetAction.TimerToggle,
                             })

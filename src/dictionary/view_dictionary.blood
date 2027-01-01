@@ -198,7 +198,6 @@ priv fn dict_cached_max_scroll(mut vs: LauncherViewState, dict: DictState) -> f3
 /// Render the full Dictionary, Thesaurus & Etymology Liquid Glass view.
 priv fn render_dictionary_view(
     mut vs: LauncherViewState,
-    glass: GlassConfig,
     dict: DictState,
     query: str,
     query_w_pt: f32,

@@ -73,10 +73,10 @@ test "walking, typing, going back, and skipping the walkthrough" {
             assert app_onboarding_key(mut st, mut vs, host, KEY_RETURN, 0, 1000)
             assert st.onb_step() is OnbStep.TryIt
             assert st.onboarding.query == onb_sample(0) && st.onboarding.answer.title.len() > 0
-            app_onboarding_text(mut st, host, '7')
+            app_onboarding_text(mut st, '7')
             assert st.onboarding.query == "7" && st.onboarding.sample is .None
-            app_onboarding_text(mut st, host, '*')
-            app_onboarding_text(mut st, host, '6')
+            app_onboarding_text(mut st, '*')
+            app_onboarding_text(mut st, '6')
             assert st.onboarding.query == "7*6" && st.onboarding.answer.title == "42"
             assert app_onboarding_key(mut st, mut vs, host, KEY_BACKSPACE, 0, 1000)
             assert st.onboarding.query == "7*"
@@ -87,7 +87,7 @@ test "walking, typing, going back, and skipping the walkthrough" {
             app_onboarding_set_query(mut st, onb_sample(1), .Some(1))
             assert app_onboarding_key(mut st, mut vs, host, KEY_RIGHT, 0, 1000)
             assert st.onb_step() is OnbStep.TryIt && st.onboarding.sample is .None
-            app_onboarding_text(mut st, host, '!')
+            app_onboarding_text(mut st, '!')
             assert st.onboarding.query == "${onb_sample(1)}!"
             assert app_onboarding_key(mut st, mut vs, host, KEY_TAB, MOD_SHIFT, 1000)
             assert st.onb_step() is OnbStep.Deploy
@@ -95,7 +95,7 @@ test "walking, typing, going back, and skipping the walkthrough" {
             assert st.onb_step() is OnbStep.TryIt
             assert app_onboarding_key(mut st, mut vs, host, '[', MOD_CMD, 1000)
             assert st.onb_step() is OnbStep.Deploy
-            app_onboarding_text(mut st, host, ' ')
+            app_onboarding_text(mut st, ' ')
             assert !app_onboarding_key(mut st, mut vs, host, 'q', MOD_CMD, 1000)
             assert app_onboarding_key(mut st, mut vs, host, KEY_ESCAPE, 0, 1000)
             assert st.mode is ViewMode.Root

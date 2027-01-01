@@ -176,7 +176,7 @@ test "Miss draws its suggestion pills and drops entry-only footer hints" {
     let miss = DictState { query: "zzqxx", entry: dict_demo_lookup("zzqxx") }
     let full_clip = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
     provide { TextMeasure.Fixed } {
-        render_dictionary_view(mut vs, GlassConfig {}, miss, "zzqxx", 0.0, 0.0, FrameOptions { mode: ViewMode.Dictionary }, ActionsMenuState {}, "", full_clip)
+        render_dictionary_view(mut vs, miss, "zzqxx", 0.0, 0.0, FrameOptions { mode: ViewMode.Dictionary }, ActionsMenuState {}, "", full_clip)
     }
     let txt = bytes_into_str(vs.text)
     assert std.text.contains(txt, "try a suggestion below")
@@ -509,7 +509,7 @@ test "Idle Dictionary view prompts Enter and draws cached suggestion pills" {
     }
     let full_clip = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
     provide { TextMeasure.Fixed } {
-        render_dictionary_view(mut vs, GlassConfig {}, idle, "eph", 0.0, 0.0, FrameOptions { mode: ViewMode.Dictionary }, ActionsMenuState {}, "", full_clip)
+        render_dictionary_view(mut vs, idle, "eph", 0.0, 0.0, FrameOptions { mode: ViewMode.Dictionary }, ActionsMenuState {}, "", full_clip)
     }
     let txt = bytes_into_str(vs.text)
     let enter = if std.os.windows() { "Enter" } else { "↵" }

@@ -134,7 +134,6 @@ priv struct ChatLayoutCx {
     run_style: ChatRunStyle = ChatRunStyle { weight: 0, ink: Ink.Text, chip: false, marker: false }
     l_user: bool = false
     l_in_fence: bool = false
-    l_fence_idx: u32 = 0
     l_fence_header: bool = false
     l_fence_lang: str = ""
     pending_gap: bool = false
@@ -179,7 +178,6 @@ priv fn cx_flush_line(mut cx: ChatLayoutCx) {
         spans,
         is_user_header: cx.l_user,
         in_fence: cx.l_in_fence,
-        fence_idx: cx.l_fence_idx,
         is_fence_header: cx.l_fence_header,
         fence_lang: cx.l_fence_lang.clone(),
     })
@@ -191,7 +189,6 @@ priv fn cx_flags(mut cx: ChatLayoutCx, user: bool, in_fence: bool, header: bool)
     cx.l_user = user
     cx.l_in_fence = in_fence
     cx.l_fence_header = header
-    cx.l_fence_idx = if in_fence { cx.fence_count } else { 0 }
     cx.l_fence_lang = if in_fence { cx.fence_lang.clone() } else { "" }
     cx.l_h = if header { CHAT_FENCE_HDR_H } else if in_fence { CHAT_CODE_LINE_H } else { CHAT_LINE_H }
 }

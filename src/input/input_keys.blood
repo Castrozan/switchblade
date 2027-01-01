@@ -501,7 +501,7 @@ priv fn app_handle_text(mut st: LauncherState, mut vs: LauncherViewState, host: 
         } else if app_template_form_text(mut st, ch) || app_emoji_combo_editor_text(mut st, ch) || app_snip_editor_text(mut st, ch) || app_win_layout_editor_text(mut st, ch) || app_quicklinks_editor_text(mut st, mut vs, ch) || app_chat_picker_text(mut st, ch) || app_settings_page_text(mut st, ch) {
             ()
         } else if st.mode is ViewMode.Onboarding {
-            app_onboarding_text(mut st, host, ch)
+            app_onboarding_text(mut st, ch)
         } else if st.mode is ViewMode.Camera {
             if ch == 'm' || ch == 'M' {
                 app_exec_camera_action(mut st, host, RowActionKind.CameraToggleMirror, 0, now_ns)

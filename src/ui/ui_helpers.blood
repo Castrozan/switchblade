@@ -715,7 +715,7 @@ priv fn spring_settled(seg: ui.motion.Segment, t: f32, eps: f32) -> bool {
 }
 
 @derive(Eq, Copy)
-pub enum TrackProp { PosY, SheetY, Alpha }
+pub enum TrackProp { PosY, Alpha }
 
 pub struct TrackSlot {
     pub active: bool, pub id: ui.Id, pub prop: TrackProp, pub t0_s: f64, pub seg: ui.motion.Segment, pub seen_gen: u64,

@@ -358,7 +358,7 @@ priv fn onb_is_back_key(key: u32, m: KeyMods, typing: bool) -> bool {
 
 /// Typed text: Space flicks the blade on the first page; on the try-it page every character edits
 /// the field (replacing a chip's text) and answers at once.
-priv fn app_onboarding_text(mut st: LauncherState, host: HostHandle, ch: i32) needs { std.sys.Clock, std.sys.Random } {
+priv fn app_onboarding_text(mut st: LauncherState, ch: i32) needs { std.sys.Clock, std.sys.Random } {
     let step = st.onb_step()
     if step is OnbStep.TryIt {
         let base = if st.onboarding.sample is .Some { "" } else { st.onboarding.query.clone() }

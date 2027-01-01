@@ -298,7 +298,6 @@ pub struct SettingsSnapshot {
     pub app_icon_thumb: str = ""
     pub ui_scale: str = "default"
     pub ui_scale_label: str = "Default (100%)"
-    pub ui_scale_factor: f32 = 1.0
     pub glass: str
     pub glass_chips: Vec<GlassChip> = []
     pub glass_id: u64 = 1
@@ -390,7 +389,6 @@ priv fn settings_snapshot(st: LauncherState) -> SettingsSnapshot {
         app_icon_thumb: active_app_icon_thumb(st.panel.app_icon_paths, icon_slug, icon_blood),
         ui_scale: scale_slug.clone(),
         ui_scale_label: ui_scale_label(scale_slug),
-        ui_scale_factor: ui_scale_factor(scale_slug),
         glass_chips: GlassSlots.chips(st.panel.glass_slots),
         glass_id: glass_preset_id(st.panel.glass.preset),
         glass: glass_preset_name(st.panel.glass.preset),
