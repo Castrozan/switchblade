@@ -661,7 +661,7 @@ priv fn app_exec_ctl_root_row(
     if row.kind is DisplayRowKind.Command && row.ask_prompt.len() == 0 && row.uri_key != DIRECT_PATH_URI_KEY {
         let cmd_act = cmd_at(st.catalog.cmds, row.cmd_id).action
         if cmd_requires_confirm(cmd_act) && !app_is_confirm_armed(st, cmd_act, now_ns) {
-            app_show_confirm_command(mut st, mut vs, host, cmd_act, row.uri_key.clone(), row.title.clone(), now_ns)
+            app_show_confirm_command(mut st, mut vs, host, cmd_act, row.uri_key, row.title, now_ns)
             app_run_system_action(mut st, mut vs, host, cmd_act, now_ns)
             LauncherViewState.settle_motion(mut vs)
             return ()

@@ -447,7 +447,7 @@ test "script_path_dirs indexes all absolute PATH dirs, expands ~, skips relative
     assert script_path_dirs(":.:~/bin:/usr/local/bin", "") == ["/usr/local/bin"]
 
     let env_raw: Vec<u8> = b"PATH_EXTRA=/skip\x00HOME=/home/alex\x00PATH=/home/alex/.local/bin:/usr/bin\x00"
-    assert parse_proc_environ_var(env_raw.clone(), "HOME") == "/home/alex"
+    assert parse_proc_environ_var(env_raw, "HOME") == "/home/alex"
     assert parse_proc_environ_var(env_raw, "PATH") == "/home/alex/.local/bin:/usr/bin"
 }
 

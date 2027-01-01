@@ -427,7 +427,7 @@ pub fn app_boot(host: HostHandle, args: Vec<str>, options: CliOptions, reuse_hos
         } else if options.proof_card == "edit-quicklink" || options.proof_card.starts_with("quicklink-apps") {
             for link in st.catalog.quicklinks {
                 if link.app.len() > 0 {
-                    QuicklinkEditorState.open_edit(mut st.overlay.ql_editor, link.clone())
+                    QuicklinkEditorState.open_edit(mut st.overlay.ql_editor, link)
                     break ()
                 }
             }

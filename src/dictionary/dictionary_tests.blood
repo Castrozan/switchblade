@@ -456,11 +456,11 @@ test "recent Dictionary hits suggest longer prefixes newest first and cap the se
     DictState.remember(mut st, "ephemeral")
     assert st.recent.len() == 2
     assert st.recent[1] == "ephemeral"
-    let s = dict_recent_suggestions(st.clone(), "eph", 5)
+    let s = dict_recent_suggestions(st, "eph", 5)
     assert s.len() == 1 && s[0] == "ephemeral"
-    assert dict_recent_suggestions(st.clone(), "e", 5).len() == 0
-    assert dict_recent_suggestions(st.clone(), "ephemeral", 5).len() == 0
-    let upper = dict_recent_suggestions(st.clone(), "SER", 5)
+    assert dict_recent_suggestions(st, "e", 5).len() == 0
+    assert dict_recent_suggestions(st, "ephemeral", 5).len() == 0
+    let upper = dict_recent_suggestions(st, "SER", 5)
     assert upper.len() == 1 && upper[0] == "serendipity"
     for i in 0..20 { DictState.remember(mut st, "word${i}") }
     assert st.recent.len() == 16

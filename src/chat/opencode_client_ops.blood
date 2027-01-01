@@ -7,7 +7,7 @@ priv fn occ_handle_rest(mut s: OcNetState, infl: OcInflight, ev: HttpEvent, env:
         if occ_try_redirect(mut s, infl, ev.status, ev.meta, mut out) { return () }
         if ev.status == 401 && !infl.retried_401 && occ_inflight_current(s, infl.kind) {
             oc_load_auth(mut s.auth, env, true)
-            let _ = occ_send(mut s, env, true, infl.method, infl.path, infl.body_text, infl.timeout_ms, 0, infl.accept, infl.kind.clone(), mut out)
+            let _ = occ_send(mut s, env, true, infl.method, infl.path, infl.body_text, infl.timeout_ms, 0, infl.accept, infl.kind, mut out)
             return ()
         }
     } else if !(ev.kind is HttpEventKind.Error) {

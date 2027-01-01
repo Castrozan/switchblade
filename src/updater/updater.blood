@@ -509,7 +509,7 @@ priv fn update_apply_wire_event(mut st: UpdateState, rec: str, now_s: i64) -> Up
             ReleaseDecision.Install { version, target, .. } => {
                 if st.refused is .Some(rf) {
                     if rf.sha256 == target.sha256 {
-                        return update_fail(mut st, rf.reason.clone(), now_s)
+                        return update_fail(mut st, rf.reason, now_s)
                     }
                     st.refused = Option<RefusedUpdate>.None
                 }

@@ -130,7 +130,7 @@ priv fn app_menu_items_apply_payload(mut st: LauncherState, raw: str, now_s: i64
     if parsed.walk_id != st.live.menu_items.walk_id || parsed.pid != st.live.menu_items.pid
         || parsed.bundle_id != st.live.menu_items.bundle_id { return () }
     st.live.menu_items.pending = false
-    MenuItemsState.cache_put(mut st.live.menu_items, parsed.clone(), now_s)
+    MenuItemsState.cache_put(mut st.live.menu_items, parsed, now_s)
     let active = st.mode is ViewMode.MenuItems
     let prev_path = if active {
         match menu_items_selected_item(st.live.menu_items, st.selected) {
