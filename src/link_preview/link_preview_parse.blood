@@ -448,7 +448,7 @@ priv fn lp_parse_github_json(raw: str, owner: str, repo: str, kind: u64, ref_str
         if lp_json_i64(root, "comments") is .Some(n) { m.stat_a = "$n comments" }
         m.author = lp_json_login_at(root, "user")
     } else if kind == LP_CARD_GH_COMMIT {
-        m.item_ref = ref_str[0..std.num.min(ref_str.len(), 7)].clone()
+        m.item_ref = lp_clip(ref_str, 7)
         let is_ver = lp_gh_verified(root)
         if json_get(root, "commit") is .Some(cobj) {
             m.title = lp_json_clean(cobj, "message", 255)
