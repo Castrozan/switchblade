@@ -5,7 +5,7 @@ priv const UNINSTALL_TOP: f32 = LIST_TOP
 priv const UNINSTALL_HEADER: ui.Rect = ui.Rect { x: MODE_SEARCH_X, y: 17.0, w: PANEL_W - MODE_SEARCH_X - SPINE_X, h: 22.0 }
 
 priv fn uninstall_has_detail(u: UninstallState) -> bool {
-    u.status is UninstallStatus.Working || u.shared || u.uses_brew()
+    u.status is UninstallStatus.Working || u.shared || u.uses_brew() || u.has_partial_size()
 }
 
 priv fn uninstall_viewport(u: UninstallState) -> ListViewport {
@@ -13,16 +13,22 @@ priv fn uninstall_viewport(u: UninstallState) -> ListViewport {
     ListViewport { top: UNINSTALL_TOP, h: bottom - UNINSTALL_TOP, row_h: ROW_H, count: u.row_count() }
 }
 
+priv fn uninstall_rect(lv: ListViewport, sy: f32, i: u64) -> ui.Rect {
+    ui.Rect.new(ROW_PILL_X, lv.row_y(sy, i), ROW_PILL_W, lv.row_h)
+}
+
 priv fn uninstall_hit(u: UninstallState, px: f32, py: f32, sy: f32) -> Option<u64> {
     if !(u.status is UninstallStatus.Ready) { return .None }
     let lv = uninstall_viewport(u)
     let i = lv.hit(py, sy) ?? return .None
-    if hit_test_rect(lv.row_pill(sy, i), 0.0, px, py) { .Some(i) } else { .None }
+    if hit_test_rect(uninstall_rect(lv, sy, i), 0.0, px, py) { .Some(i) } else { .None }
 }
 
 priv fn uninstall_summary(u: UninstallState) -> str {
     let (n, bytes) = u.checked_stats()
-    if n == 0 { "" } else if u.zap { "≈ ${uninstall_format_bytes(bytes)} + data" } else { "≈ ${uninstall_format_bytes(bytes)}" }
+    if n == 0 { return "" }
+    let mark = if u.checked_partial() { "≥" } else { "≈" }
+    if u.zap { "$mark ${uninstall_format_bytes(bytes)} + data" } else { "$mark ${uninstall_format_bytes(bytes)}" }
 }
 
 priv fn uninstall_detail(u: UninstallState) -> str {
@@ -36,6 +42,8 @@ priv fn uninstall_detail(u: UninstallState) -> str {
         "Homebrew permanently removes the cask and may run uninstall steps. $extra"
     } else if u.shared {
         "Another copy is installed. Shared files aren’t listed."
+    } else if u.has_partial_size() {
+        "Sizes marked + are incomplete because a large item hit the scan limit."
     } else { "" }
 }
 
@@ -72,7 +80,7 @@ priv fn uninstall_row_kind(u: UninstallState, i: u64, item: UninstallItem, platf
 }
 
 priv fn uninstall_row_size(u: UninstallState, i: u64, item: UninstallItem) -> str {
-    if u.can_zap && i == 1 { "Optional" } else { uninstall_format_bytes(item.size_bytes) }
+    if u.can_zap && i == 1 { "Optional" } else { uninstall_format_size(item.size_bytes, item.size_partial) }
 }
 
 priv fn uninstall_draw_row(mut vs: LauncherViewState, st: LauncherState, r: ui.Rect, i: u64, clip: ui.Rect) needs { TextMeasure } {
@@ -123,7 +131,7 @@ priv fn render_uninstall_view(mut vs: LauncherViewState, st: LauncherState, sy: 
         let lv = uninstall_viewport(u)
         let list_clip = lv.clip(sy, 0.0, PANEL_W)
         for i: u64 in lv.first_row(sy)..lv.end_row(sy) {
-            uninstall_draw_row(mut vs, st, lv.row_pill(sy, i), i, list_clip)
+            uninstall_draw_row(mut vs, st, uninstall_rect(lv, sy, i), i, list_clip)
         }
         view_emit_list_scrollbar(mut vs, lv, PANEL_W - SCROLLBAR_X_INSET, sy, vs.sb_alpha, clip)
         if uninstall_has_detail(u) {
@@ -146,7 +154,7 @@ priv fn ui_emit_uninstall(st: LauncherState, vs: LauncherViewState, crisp: ui.Re
     let lv = uninstall_viewport(u)
     for i: u64 in 0..lv.count {
         let item = u.row(i)
-        let row = UiElement.list_row(i, uninstall_row_label(u, i, item), lv.row_pill(st.scroll_y, i), crisp, i == st.selected, vs.hover_row,
+        let row = UiElement.list_row(i, uninstall_row_label(u, i, item), uninstall_rect(lv, st.scroll_y, i), crisp, i == st.selected, vs.hover_row,
             role: UiRole.Switch, subtitle: uninstall_row_kind(u, i, item, st.platform), value: uninstall_row_size(u, i, item), checked: .Some(item.checked))
         row.disabled = !(u.status is UninstallStatus.Ready)
         els.push(row)

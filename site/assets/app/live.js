@@ -1,14 +1,16 @@
 // The launcher on this page is the desktop app, compiled to WebAssembly and running on demo data.
 // This feeds it input, keeps the tabs in step with it and opens the windows it asks for.
-import { session, KEY, MOD, maxInput } from './session.js?v=2'
-import { painter, measure, width, height } from './paint.js?v=4'
+import { session, KEY, MOD, maxInput } from './session.js?v=6'
+import { painter, measure, width, height } from './paint.js?v=6'
 import { desk } from './windows.js?v=4'
 
 const app = document.querySelector('#app'), shots = app.querySelector('.shots')
 const tabs = [...app.querySelectorAll('input[name=view]')]
 const views = ['root', 'actions', 'clipboard', 'storage', 'weather', 'schedule']
 const still = matchMedia('(prefers-reduced-motion: reduce)'), touch = matchMedia('(hover: none)')
-const mac = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform)
+const os = navigator.userAgentData?.platform || navigator.platform
+const mac = /mac|iphone|ipad/i.test(os)
+const platform = mac ? 'mac' : /win/i.test(os) ? 'win' : 'linux'
 const here = name => new URL(name, import.meta.url)
 
 function stylesheet() {
@@ -27,7 +29,7 @@ export async function boot({ adapter, pressed, lost }) {
   const root = document.createElement('div')
   root.className = 'live'
   const [source] = await Promise.all([
-    fetch(here('switchblade.wasm?v=4')).then(r => {
+    fetch(here('switchblade.wasm?v=6')).then(r => {
       if (!r.ok) throw Error(`Couldn’t load the launcher (${r.status})`)
       return r.arrayBuffer()
     }),
@@ -55,6 +57,7 @@ export async function boot({ adapter, pressed, lost }) {
   const launched = []
 
   const wasm = await session(source, {
+    platform,
     measure,
     present(frame) { active = frame.active; skipped = 0; pen.draw(frame) },
     emit(kind, text) {
@@ -144,7 +147,7 @@ export async function boot({ adapter, pressed, lost }) {
     quiet: () => quiet,
     touch: () => touch.matches,
     settings: {
-      motion: { get: () => quiet, set(on) { quiet = on; wasm.settle(on); act() } },
+      motion: { get: () => quiet, set(on) { quiet = on; if (!dead) { wasm.settle(on); act() } } },
       ink: { get: () => !document.documentElement.hasAttribute('data-dry'), set: on => document.documentElement.toggleAttribute('data-dry', !on) },
     },
     stats: () => ({ bytes: wasm.bytes, ms: spent / Math.max(1, turns), busy: spent, frames: wasm.frames }),
@@ -337,7 +340,7 @@ export async function boot({ adapter, pressed, lost }) {
     if (seen) { active = true; request() }
   }, { rootMargin: '80px' }).observe(shots)
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { active = true; request() } })
-  still.addEventListener('change', () => { quiet = still.matches; wasm.settle(quiet); act() })
+  still.addEventListener('change', () => { quiet = still.matches; if (!dead) { wasm.settle(quiet); act() } })
 
   root.append(field, heard)
   shots.append(root)

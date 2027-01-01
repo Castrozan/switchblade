@@ -11,7 +11,7 @@ priv fn ui_emit_storage(st: LauncherState, vs: LauncherViewState, crisp_vp: ui.R
         let lv = storage_review_viewport(c.marks.len())
         for i: u64 in 0..c.marks.len() {
             let label = if st.redacts_private() { "Item" } else { c.marks[i].path.clone() }
-            els.push(UiElement.list_row(i, label, lv.row_pill(st.scroll_y, i), crisp_vp, i == st.selected, vs.hover_row, checked: .Some(true), value: storage_size(c.marks[i].item.bytes)))
+            els.push(UiElement.list_row(i, label, storage_review_row(lv, st.scroll_y, i), crisp_vp, i == st.selected, vs.hover_row, checked: .Some(true), value: storage_size(c.marks[i].item.bytes)))
         }
         return ()
     }

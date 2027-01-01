@@ -23,14 +23,15 @@ priv const SCROLLBAR_GONE_MS: u64 = 1000
 priv const SCROLLBAR_HOVER_PT: f32 = 16.0
 priv const SCROLLBAR_W: f32 = 2.5
 
-/// Decoded modifier chord (`MOD_CMD`, `MOD_SHIFT`, `MOD_ALT`, `MOD_CTRL`) shared across keyboard
-/// and navigation handlers so call sites never pass positional boolean flags.
+/// Decoded modifier chord (`MOD_CMD`, `MOD_SHIFT`, `MOD_ALT`, `MOD_CTRL`, `MOD_REPEAT`) shared
+/// across keyboard and navigation handlers so call sites never pass positional boolean flags.
 @derive(Eq, Copy)
 pub struct KeyMods {
     pub cmd: bool = false
     pub shift: bool = false
     pub alt: bool = false
     pub ctrl: bool = false
+    pub repeat: bool = false
 }
 
 @budget(max_heap_allocs: 0)
@@ -40,12 +41,18 @@ pub fn KeyMods.from_bits(bits: u32) -> KeyMods {
         shift: (bits & MOD_SHIFT) != 0,
         alt: (bits & MOD_ALT) != 0,
         ctrl: (bits & MOD_CTRL) != 0,
+        repeat: (bits & MOD_REPEAT) != 0,
     }
 }
 
 @budget(max_heap_allocs: 0)
 pub fn KeyMods.only_cmd(m: KeyMods) -> bool {
     m.cmd && !m.shift && !m.alt && !m.ctrl
+}
+
+@budget(max_heap_allocs: 0)
+pub fn KeyMods.only_ctrl(m: KeyMods) -> bool {
+    m.ctrl && !m.cmd && !m.alt && !m.shift
 }
 
 /// A keyboard navigation step every scrolling container takes: lists, the emoji grid, the Chat
@@ -233,11 +240,6 @@ pub fn ListViewport.reveal(v: ListViewport, y: f32, idx: u64) -> f32 {
 @budget(max_heap_allocs: 0)
 pub fn ListViewport.row_y(v: ListViewport, y: f32, idx: u64) -> f32 {
     v.top + v.row_top(idx) - snap_scroll_y(y)
-}
-
-@budget(max_heap_allocs: 0)
-pub fn ListViewport.row_pill(v: ListViewport, y: f32, idx: u64) -> ui.Rect {
-    ui.Rect.new(ROW_PILL_X, v.row_y(y, idx), ROW_PILL_W, v.row_h)
 }
 
 /// First row any part of which shows at scroll `y`.
@@ -484,8 +486,13 @@ priv fn view_emit_list_edge_blur(mut vs: LauncherViewState, v: ListViewport, tra
 /// Progressive scroll-edge blur for a viewport with an explicit `max_scroll` (such as Chat's
 /// padded transcript, whose `max_scroll` already accounts for `CHAT_VP_PAD_BOT`).
 priv fn view_emit_edge_blur(mut vs: LauncherViewState, v: ListViewport, max_scroll: f32, track_x: f32, y: f32, clip: ui.Rect) {
+    view_emit_edge_blur_over(mut vs, v, max_scroll, 0.0, std.num.min(PANEL_W, track_x + SCROLLBAR_X_INSET), y, clip)
+}
+
+/// The same scroll-edge blur over one column, `w` points wide from `x`.
+priv fn view_emit_edge_blur_over(mut vs: LauncherViewState, v: ListViewport, max_scroll: f32, x: f32, w: f32, y: f32, clip: ui.Rect) {
     if max_scroll <= 0.0 { return () }
-    let rows = v.clip(y, 0.0, std.num.min(PANEL_W, track_x + SCROLLBAR_X_INSET))
+    let rows = v.clip(y, x, w)
     let sy = snap_scroll_y(y)
     let rem = max_scroll - sy
     if v.top + v.h == LIST_BOTTOM {

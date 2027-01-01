@@ -4,7 +4,9 @@
 namespace switchblade
 
 priv const CLIP_MAX_BYTES: u64 = 262_144
-pub const CLIP_POLL_CAP: u64 = 262_145
+/// Poll buffer size: `CLIP_MAX_BYTES` plus 4 bytes so a trailing multi-byte UTF-8 scalar past the
+/// limit is not floored below it, plus 1 byte for a native NUL terminator on Linux and Windows.
+pub const CLIP_POLL_CAP: u64 = 262_149
 priv const CLIP_MAX_TOTAL_BYTES: u64 = 536_870_912
 priv const CLIP_DECODE_MAX_ROWS: u64 = 20_000
 
@@ -37,7 +39,8 @@ pub struct ClipEntry {
     pub id: ClipId
     pub text: str
     pub preview: str
-    pub lower: str
+    /// Folded search text, or "" when searching `text` ignoring ASCII case gives the same matches.
+    pub lower: str = ""
     pub copied_at_s: i64
     pub pinned: bool = false
     pub char_count: u64
@@ -51,11 +54,14 @@ pub struct ClipEntry {
     pub ocr_done: bool = false
     pub src_bundle: str = ""
     pub src_name: str = ""
-    pub link_meta: LinkPreview = LinkPreview {}
+    /// Zero or one `LinkPreview`, kept off the entry so plain clips don't carry an empty one.
+    pub link_slot: Vec<LinkPreview> = []
     /// RTF copied with the text, "" when there was none or it was over `CLIP_RICH_MAX_BYTES`.
     pub rtf: str = ""
     /// HTML copied with the text, "" when there was none or it was over `CLIP_RICH_MAX_BYTES`.
     pub html: str = ""
+    /// Session-only resolved local image path for a plain-text clip; never persisted or evicted.
+    pub preview_image_path: str = ""
 }
 
 /// Opt-in clipboard ring kept newest first; display filters float pinned entries to the top.
@@ -71,8 +77,16 @@ pub struct ClipboardHistory {
     pub max_items: ClipMaxItems = ClipMaxItems.TwoThousand
     pub max_bytes: ClipMaxBytes = ClipMaxBytes.Mb512
     pub enter_action: ClipEnterAction = ClipEnterAction.Paste
-    /// Non-header, non-empty rows rejected or omitted past the decode cap (blocks orphan cache sweep).
+    /// Non-header, non-empty rows rejected during decode (blocks saves and orphan cache sweep).
     pub skipped_rows: u64 = 0
+    /// True when an existing `clipboard.tsv` could not be read (blocks saves and orphan cache sweep).
+    pub read_failed: bool = false
+    /// Non-empty when `clipboard.tsv` is encrypted and could not be unlocked (also sets `read_failed`).
+    pub locked_reason: str = ""
+    /// True when `clipboard.tsv` on disk uses the `SBCE1\0` encrypted envelope.
+    pub encrypted_on_disk: bool = false
+    /// True when `clipboard.tsv` was absent on disk at load (keeps encrypted orphan images intact).
+    pub index_missing: bool = false
 }
 
 priv fn clip_kind_label(k: ClipKind) -> str {
@@ -206,7 +220,7 @@ priv fn clip_looks_like_code(t: str) -> bool {
 
 /// Link, then color, then code, else plain text, judged on the trimmed clip.
 priv fn classify_clip_text(text: str) -> ClipKind {
-    let t = std.text.trim(text)
+    let t = std.text.trim_view(text)
     if clip_looks_like_link(t) { ClipKind.Link }
     else if clip_looks_like_color(t) { ClipKind.Color }
     else if clip_looks_like_code(t) { ClipKind.Code }
@@ -214,14 +228,14 @@ priv fn classify_clip_text(text: str) -> ClipKind {
 }
 
 /// Compute UTF-8 scalar count and line count in one linear byte pass.
-@budget(max_heap_allocs: 0)
 priv fn clip_char_and_line_count(text: str) -> (u64, u64) {
-    let n = text.len()
+    let d: [u8] = text
+    let n = d.len()
     if n == 0 { return (0, 0) }
     let chars: u64 = 0
     let lines: u64 = 1
     for i: u64 in 0..n {
-        let b = text.byte(i)
+        let b = d[i]
         if (b & 192) != 128 { chars = chars + 1 }
         if b == '\n' && i + 1 < n { lines = lines + 1 }
     }
@@ -229,28 +243,29 @@ priv fn clip_char_and_line_count(text: str) -> (u64, u64) {
 }
 
 priv fn clip_make_entry(id: ClipId, text: str, now_s: i64) -> ClipEntry {
-    let (char_count, line_count) = clip_char_and_line_count(text)
-    let kind = classify_clip_text(text)
-    let link_meta = if kind is ClipKind.Link { link_parse_tier0(text) } else { LinkPreview {} }
-    let lower = if kind is ClipKind.Link { clip_link_lower(text, link_meta) } else { std.text.lower(text) }
-    ClipEntry {
-        id,
-        text: text.clone(),
-        preview: clip_make_preview(text),
-        lower,
-        copied_at_s: now_s,
-        char_count,
-        line_count,
-        kind,
-        link_meta,
-    }
+    clip_make_owned_entry(id, clip_copy(text), now_s)
 }
 
-priv fn clip_image_lower(img_w: u32, img_h: u32, image_path: str, ocr_text: str) -> str {
-    if ocr_text.len() > 0 {
-        std.text.lower("image ${img_w}x${img_h} $image_path $ocr_text")
+/// [[clip_make_entry]] taking ownership of `text`.
+priv fn clip_make_owned_entry(id: ClipId, move text: str, now_s: i64) -> ClipEntry {
+    let (char_count, line_count) = clip_char_and_line_count(text)
+    let kind = classify_clip_text(text)
+    let preview = clip_make_preview(text)
+    let e = ClipEntry { id, text, preview, copied_at_s: now_s, char_count, line_count, kind }
+    if kind is ClipKind.Link {
+        let meta = link_parse_tier0(e.text)
+        clip_attach_link_meta(mut e, move meta)
     } else {
-        std.text.lower("image ${img_w}x${img_h} $image_path")
+        e.lower = clip_text_lower(e.text)
+    }
+    e
+}
+
+priv fn clip_image_lower(img_w: u32, img_h: u32, ocr_text: str) -> str {
+    if ocr_text.len() > 0 {
+        idx_lower("image ${img_w}x${img_h} $ocr_text")
+    } else {
+        std.text.lower("image ${img_w}x${img_h}")
     }
 }
 
@@ -268,7 +283,7 @@ priv fn clip_make_image_entry(id: ClipId, image_path: str, img_w: u32, img_h: u3
         id,
         text: image_path.clone(),
         preview: "Image (${img_w}×${img_h})",
-        lower: clip_image_lower(img_w, img_h, image_path, ""),
+        lower: clip_image_lower(img_w, img_h, ""),
         copied_at_s: now_s,
         char_count: 0,
         line_count: 0,
@@ -329,11 +344,11 @@ priv fn clip_queue_entry_files(mut evicted: Vec<str>, e: ClipEntry) {
     if (e.kind is ClipKind.Image) && e.image_path.len() > 0 {
         evicted.push(e.image_path.clone())
     }
-    if e.link_meta.thumb_path.len() > 0 {
-        evicted.push(e.link_meta.thumb_path.clone())
+    if clip_link_thumb(e).len() > 0 {
+        evicted.push(clip_link_thumb(e).to_owned())
     }
-    if e.link_meta.avatar_path.len() > 0 {
-        evicted.push(e.link_meta.avatar_path.clone())
+    if clip_link_avatar(e).len() > 0 {
+        evicted.push(clip_link_avatar(e).to_owned())
     }
 }
 
@@ -346,15 +361,19 @@ priv fn clip_reconcile_paste_stack(mut h: ClipboardHistory) {
     }
 }
 
+priv fn clip_sat_add(a: u64, b: u64) -> u64 {
+    if b > std.u64.MAX - a { std.u64.MAX } else { a + b }
+}
+
 @budget(max_heap_allocs: 0)
 priv fn clip_entry_bytes(e: ClipEntry) -> u64 {
-    let total = std.u64.saturating_add(e.text.len(), e.ocr_text.len())
-    total = std.u64.saturating_add(total, e.image_path.len())
-    total = std.u64.saturating_add(total, e.image_bytes)
-    total = std.u64.saturating_add(total, e.link_meta.thumb_path.len())
-    total = std.u64.saturating_add(total, e.link_meta.avatar_path.len())
-    total = std.u64.saturating_add(total, e.rtf.len())
-    std.u64.saturating_add(total, e.html.len())
+    let total = clip_sat_add(e.text.len(), e.ocr_text.len())
+    total = clip_sat_add(total, e.image_path.len())
+    total = clip_sat_add(total, e.image_bytes)
+    total = clip_sat_add(total, clip_link_thumb(e).len())
+    total = clip_sat_add(total, clip_link_avatar(e).len())
+    total = clip_sat_add(total, e.rtf.len())
+    clip_sat_add(total, e.html.len())
 }
 
 /// Approximate unpinned `(count, bytes)` across text, OCR text, PNG file bytes, paths and cached link art.
@@ -365,7 +384,7 @@ priv fn clip_unpinned_stats(items: Vec<ClipEntry>) -> (u64, u64) {
     for e in items {
         if !e.pinned {
             n = n + 1
-            total = std.u64.saturating_add(total, clip_entry_bytes(e))
+            total = clip_sat_add(total, clip_entry_bytes(e))
         }
     }
     (n, total)
@@ -393,7 +412,7 @@ pub fn ClipboardHistory.enforce_limits(mut h: ClipboardHistory) -> u64 {
         clip_queue_entry_files(mut h.evicted_image_paths, entry)
         evicted = evicted + 1
     }
-    clip_reconcile_paste_stack(mut h)
+    if evicted > 0 { clip_reconcile_paste_stack(mut h) }
     evicted
 }
 
@@ -401,25 +420,22 @@ pub fn ClipboardHistory.enforce_limits(mut h: ClipboardHistory) -> u64 {
 /// (the clock moved backwards) are kept, `Forever` is a no-op, and each victim's files are queued.
 pub fn ClipboardHistory.prune_expired(mut h: ClipboardHistory, now_s: i64) -> u64 {
     let secs = h.retention.secs()
-    if secs <= 0 {
-        clip_reconcile_paste_stack(mut h)
-        return 0
-    }
-    let removed: u64 = 0
-    let i: u64 = 0
-    while i < h.items.len() {
+    if secs <= 0 { return 0 }
+    let n = h.items.len()
+    let kept: u64 = 0
+    for i: u64 in 0..n {
         if !h.items[i].pinned && now_s - h.items[i].copied_at_s >= secs {
-            if (try h.items.remove(i)).ok() is .Some(entry) {
-                clip_queue_entry_files(mut h.evicted_image_paths, entry)
-                removed = removed + 1
-            } else {
-                break ()
-            }
+            clip_queue_entry_files(mut h.evicted_image_paths, h.items[i])
         } else {
-            i = i + 1
+            if kept < i { h.items.swap(kept, i) }
+            kept = kept + 1
         }
     }
-    clip_reconcile_paste_stack(mut h)
+    let removed = n - kept
+    if removed > 0 {
+        h.items.truncate(kept)
+        clip_reconcile_paste_stack(mut h)
+    }
     removed
 }
 
@@ -447,7 +463,7 @@ priv fn clip_record_image(mut h: ClipboardHistory, image_path: str, img_w: u32, 
         h.items[idx].img_h = img_h
         if image_bytes > 0 { h.items[idx].image_bytes = image_bytes }
         h.items[idx].preview = "Image (${img_w}×${img_h})"
-        h.items[idx].lower = clip_image_lower(img_w, img_h, h.items[idx].image_path, h.items[idx].ocr_text)
+        h.items[idx].lower = clip_image_lower(img_w, img_h, h.items[idx].ocr_text)
         clip_move_to_front(mut h.items, idx, now_s)
     } else {
         let id = clip_next_id(mut h)
@@ -527,7 +543,7 @@ pub fn ClipboardHistory.set_image_ocr(mut h: ClipboardHistory, image_path: str, 
     let idx = clip_find_image(h.items, image_path) ?? return false
     h.items[idx].ocr_text = ocr_text.clone()
     h.items[idx].ocr_done = true
-    h.items[idx].lower = clip_image_lower(h.items[idx].img_w, h.items[idx].img_h, h.items[idx].image_path, ocr_text)
+    h.items[idx].lower = clip_image_lower(h.items[idx].img_w, h.items[idx].img_h, ocr_text)
     true
 }
 
@@ -549,13 +565,23 @@ pub fn ClipboardHistory.toggle_pin(mut h: ClipboardHistory, id: ClipId) -> bool 
     true
 }
 
-/// Attach a resolved or failed `LinkPreview` to a matching link clip and refresh its search blob.
+/// Attach a resolved or failed `LinkPreview` to matching link clips (ignoring outer whitespace
+/// and `https://` scheme case) and refresh their search blobs.
 pub fn ClipboardHistory.set_link_preview(mut h: ClipboardHistory, url: str, meta: LinkPreview) -> bool {
-    let idx = clip_find_text(h.items, url) ?? return false
-    if !(h.items[idx].kind is ClipKind.Link) { return false }
-    h.items[idx].link_meta = meta.clone()
-    h.items[idx].lower = clip_link_lower(h.items[idx].text, h.items[idx].link_meta)
-    true
+    let target = lp_normalize_fetch_url(url)
+    let updated = false
+    for i: u64 in 0..h.items.len() {
+        if (h.items[i].kind is ClipKind.Link) && lp_normalize_fetch_url(h.items[i].text) == target {
+            if (meta.status is LinkPreviewStatus.Failed) && (clip_link_status(h.items[i]) is LinkPreviewStatus.Ready) {
+                // Preserve the saved title, picture, search blob, and fetch time when a refresh fails.
+                clip_mark_link_refresh_failed(mut h.items[i], meta.fetched_at_s)
+                continue
+            }
+            clip_attach_link_meta(mut h.items[i], meta.clone())
+            updated = true
+        }
+    }
+    updated
 }
 
 /// Removes `id` from history; queues any cached image/preview files for deletion.
@@ -566,6 +592,32 @@ pub fn ClipboardHistory.delete(mut h: ClipboardHistory, id: ClipId) -> bool {
     }
     clip_stack_remove(mut h, id)
     true
+}
+
+/// Total number of unpinned entries in history, ignoring any active search query or filter tab.
+@budget(max_heap_allocs: 0)
+pub fn ClipboardHistory.unpinned_count(h: ClipboardHistory) -> u64 {
+    let n: u64 = 0
+    for i: u64 in 0..h.items.len() {
+        if !h.items[i].pinned { n += 1 }
+    }
+    n
+}
+
+/// Fingerprint of the unpinned entries and `next_id` so Clear Unpinned re-arms when a clip is
+/// added, replaced at capacity, re-copied, or re-pinned without changing the unpinned count.
+@budget(max_heap_allocs: 0)
+pub fn ClipboardHistory.unpinned_fingerprint(h: ClipboardHistory) -> u64 {
+    let fp = std.hash.mix64(h.next_id.to_u64() ^ 0xcbf2_9ce4_8422_2325)
+    for i: u64 in 0..h.items.len() {
+        if !h.items[i].pinned {
+            let at = h.items[i].copied_at_s
+            let ts: u64 = if at >= 0 { at.to_u64() } else { (-(at + 1)).to_u64() ^ 0x8000_0000_0000_0000 }
+            fp = std.hash.mix64(fp ^ h.items[i].id.raw.to_u64())
+            fp = std.hash.mix64(fp ^ ts)
+        }
+    }
+    fp
 }
 
 pub fn ClipboardHistory.clear_unpinned(mut h: ClipboardHistory) {
@@ -609,7 +661,7 @@ pub fn ClipboardHistory.filter_by_at(h: ClipboardHistory, query: str, filt: Clip
 /// clock matches `tz_offset_s` at `now_s` (so synthetic fixed offsets in callers stay honored).
 pub fn ClipboardHistory.filter_by_local(h: ClipboardHistory, query: str, filt: ClipFilter, now_s: i64, tz_offset_s: i64) -> Vec<u64> needs { std.sys.Clock } {
     let parsed = clip_parse_search_query(query)
-    let use_clock_tz = parsed.date != ClipDateFilter.Any && dt_local_offset_at(now_s, tz_offset_s) == tz_offset_s
+    let use_clock_tz = parsed.date != ClipDateFilter.Any && clip_local_offset_at(now_s, tz_offset_s) == tz_offset_s
     let pinned: Vec<u64> = Vec.new()
     let rest: Vec<u64> = Vec.new()
     for i: u64 in 0..h.items.len() {

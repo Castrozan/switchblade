@@ -79,6 +79,16 @@ priv fn dev_parse_scope(raw: str) -> SearchScope {
     if std.text.lower(std.text.trim(raw)) == "files" { SearchScope.Files } else { SearchScope.Root }
 }
 
+priv fn dev_clip_filter_name(f: ClipFilter) -> str {
+    match f {
+        ClipFilter.All => "all"
+        ClipFilter.Pinned => "pinned"
+        ClipFilter.Links => "links"
+        ClipFilter.Code => "code"
+        ClipFilter.Images => "images"
+    }
+}
+
 priv fn dev_parse_clip_filter(raw: str) -> ClipFilter {
     match std.text.lower(std.text.trim(raw)) {
         "pinned" => ClipFilter.Pinned,
@@ -107,7 +117,7 @@ pub fn DevSessionSnapshot.encode_tsv(s: DevSessionSnapshot) -> str {
     buf.push_str("v\t1\n")
     buf.push_str("mode\t${ctl_mode_name(s.mode)}\n")
     buf.push_str("scope\t${dev_scope_name(s.scope)}\n")
-    buf.push_str("clip_filter\t${clip_filter_slug(s.clip_filter)}\n")
+    buf.push_str("clip_filter\t${dev_clip_filter_name(s.clip_filter)}\n")
     buf.push_str("query\t")
     tsv_push_escaped(mut buf, s.query)
     buf.push_str("\n")
@@ -243,7 +253,7 @@ priv fn mode_row_count(st: LauncherState) -> u64 {
         ViewMode.AppIcon => 5
         ViewMode.Uninstall => st.live.uninstall.row_count()
         ViewMode.Plugin => plugin_row_count(st.live.plugin)
-        ViewMode.SystemMonitor | ViewMode.Speedtest | ViewMode.Camera | ViewMode.Weather | ViewMode.Chat | ViewMode.Dictionary | ViewMode.Translate | ViewMode.Onboarding => 0
+        ViewMode.SystemMonitor | ViewMode.Speedtest | ViewMode.Camera | ViewMode.Weather | ViewMode.Chat | ViewMode.Dictionary | ViewMode.Translate | ViewMode.Scratchpad | ViewMode.Onboarding => 0
     }
 }
 
@@ -436,8 +446,10 @@ priv fn ctl_apply_pin(mut st: LauncherState, mode_str: str, now_ns: u64) -> str 
         true
     } else if low == "off" || low == "false" || low == "0" {
         false
-    } else {
+    } else if low.len() == 0 || low == "toggle" {
         !st.rt.pin_dev
+    } else {
+        return ctl_err_json("invalid pin mode '$mode_str' (expected toggle, on, or off)")
     }
     st.rt.pin_dev = next
     if next { st.rt.dev_mode = true }

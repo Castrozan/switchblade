@@ -10,7 +10,7 @@ pub service Clipboard {
     fn write_file(host: HostHandle, path: str) -> bool
     fn sync(host: HostHandle)
     fn set_watch(host: HostHandle, enabled: bool)
-    /// Read single-line text for an explicit user paste (allows transient/auto-generated, blocks concealed).
+    /// Read text up to `CLIP_MAX_BYTES` for an explicit single-line paste, flattening line breaks to spaces (allows transient/auto-generated, blocks concealed).
     fn read_paste_line(host: HostHandle) -> str
     /// Read multi-line text up to `CLIP_MAX_BYTES` for an explicit user paste (allows transient/auto-generated, blocks concealed).
     fn read_paste_text(host: HostHandle) -> str
@@ -21,6 +21,10 @@ pub service Clipboard {
     fn read_rich(host: HostHandle, fmt: ClipRichFormat) -> str
     fn poll_text(host: HostHandle, mut buf: [u8]) -> Option<str>
     fn poll_image_raw(host: HostHandle, home: str) -> Option<str>
+    /// Read an image for an explicit user paste into a 0600 temp file under `chat-paste` (returns path or `!too_large`).
+    fn read_paste_image(host: HostHandle, home: str) -> Option<str>
+    /// Consume newline-separated file paths dropped onto the panel, or `""` when none are queued.
+    fn read_dropped_files(host: HostHandle) -> str
     fn source(host: HostHandle) -> (str, str)
     fn start_paste(host: HostHandle, text: str, cursor_back: u64) -> u64
     fn start_paste_secret(host: HostHandle, text: str) -> u64
@@ -40,6 +44,25 @@ priv fn clip_read_bounded(raw: str, max_bytes: u64) -> (str, bool) {
     } else {
         (raw.clone(), false)
     }
+}
+
+/// Decode a `clipboard_poll` result, rejecting `n > CLIP_MAX_BYTES` before `host_bytes_to_str`
+/// can trim up to 3 trailing invalid bytes back down to `CLIP_MAX_BYTES`.
+priv fn clip_decode_poll_text(buf: [u8], n: u64) -> Option<str> {
+    if n == 0 || n > CLIP_MAX_BYTES { return .None }
+    let txt = host_bytes_to_str(buf, n, false)
+    if txt.len() == 0 { .None } else { .Some(txt) }
+}
+
+/// Flatten line breaks (`\r\n`, `\n`, `\r`) to single spaces for single-line paste targets.
+priv fn clip_flatten_line(raw: str) -> str {
+    if !raw.contains("\n") && !raw.contains("\r") { return raw.clone() }
+    std.text.replace(std.text.replace(std.text.replace(raw, "\r\n", " "), "\n", " "), "\r", " ")
+}
+
+priv fn clip_live_read_paste(host: HostHandle) -> str needs { switchblade_host.DesktopHost } {
+    let raw = host_read_str(HostReadOp.ReadClipboardForPaste, host.raw, CLIP_CONTEXT_READ_CAP, false)
+    clip_read_bounded(raw, CLIP_MAX_BYTES).0
 }
 
 priv fn clip_live_read_context(host: HostHandle) -> (str, bool) needs { switchblade_host.DesktopHost } {
@@ -94,12 +117,11 @@ pub layer Clipboard.Live: Clipboard needs { switchblade_host.DesktopHost } {
     }
 
     fn read_paste_line(host: HostHandle) -> str {
-        host_read_str(HostReadOp.ReadClipboardForPaste, host.raw, 4096, true)
+        clip_flatten_line(clip_live_read_paste(host))
     }
 
     fn read_paste_text(host: HostHandle) -> str {
-        let raw = host_read_str(HostReadOp.ReadClipboardForPaste, host.raw, CLIP_CONTEXT_READ_CAP, false)
-        clip_read_bounded(raw, CLIP_MAX_BYTES).0
+        clip_live_read_paste(host)
     }
 
     fn read_context(host: HostHandle) -> str {
@@ -132,14 +154,24 @@ pub layer Clipboard.Live: Clipboard needs { switchblade_host.DesktopHost } {
 
     fn poll_text(host: HostHandle, mut buf: [u8]) -> Option<str> {
         let n = switchblade_host.DesktopHost.clipboard_poll(host.raw, mut buf)
-        let txt = host_bytes_to_str(buf, n, false)
-        if txt.len() == 0 { .None } else { .Some(txt) }
+        clip_decode_poll_text(buf, n)
     }
 
     fn poll_image_raw(host: HostHandle, home: str) -> Option<str> {
         if home.len() == 0 { return .None }
         let raw = HostReadOp.ClipboardPollImage.read_arg(host.raw, host_data_path(home, "clip-images"))
         if raw.len() == 0 { .None } else { .Some(raw) }
+    }
+
+    fn read_paste_image(host: HostHandle, home: str) -> Option<str> {
+        if host.raw == 0 || home.len() == 0 { return .None }
+        let raw = HostReadOp.ReadClipboardImage.read_arg(host.raw, host_data_path(home, "chat-paste"))
+        if raw.len() == 0 { .None } else { .Some(raw) }
+    }
+
+    fn read_dropped_files(host: HostHandle) -> str {
+        if host.raw == 0 { return "" }
+        HostReadOp.DropRead.read(host.raw)
     }
 
     fn source(host: HostHandle) -> (str, str) {
@@ -198,6 +230,8 @@ pub layer Clipboard.Demo: Clipboard {
     fn read_rich(host: HostHandle, fmt: ClipRichFormat) -> str { let _ = host; let _ = fmt; "" }
     fn poll_text(host: HostHandle, mut buf: [u8]) -> Option<str> { let _ = host; let _ = buf.len(); .None }
     fn poll_image_raw(host: HostHandle, home: str) -> Option<str> { let _ = host; let _ = home; .None }
+    fn read_paste_image(host: HostHandle, home: str) -> Option<str> { let _ = host; let _ = home; .None }
+    fn read_dropped_files(host: HostHandle) -> str { let _ = host; "" }
     fn source(host: HostHandle) -> (str, str) { let _ = host; ("", "") }
     fn start_paste(host: HostHandle, text: str, cursor_back: u64) -> u64 { let _ = host; let _ = text; let _ = cursor_back; 0 }
     fn start_paste_secret(host: HostHandle, text: str) -> u64 { let _ = host; let _ = text; 0 }

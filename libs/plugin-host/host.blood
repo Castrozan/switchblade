@@ -39,7 +39,7 @@ priv fn deterministic_byte(index: u64) -> u8 {
 @derive(Copy, Eq)
 pub struct Config {
     pub event_fuel: u64 = 5_000_000u64
-    pub view_fuel: u64 = 2_000_000u64
+    pub view_fuel: u64 = 10_000_000u64
     pub max_payload_bytes: u64 = 4_194_304u64
     pub max_call_depth: u32 = 512u32
     pub max_table_elements: u32 = 65_536u32
@@ -103,7 +103,9 @@ pub struct PluginInstance {
     priv next_req_id: u64
     priv in_flight_http: Vec<u64>
     priv trapped: bool
+    priv last_trap: Option<plugin.TrapInfo>
     priv closed: bool
+    priv fa_init: u32
     priv fa_update: u32
     priv fa_view: u32
     priv cur_input: Vec<u8>
@@ -224,7 +226,9 @@ pub fn PluginInstance.spawn(
         next_req_id: 1,
         in_flight_http: [],
         trapped: false,
+        last_trap: .None,
         closed: false,
+        fa_init: fa_init,
         fa_update: fa_update,
         fa_view: fa_view,
         cur_input: [],
@@ -391,7 +395,7 @@ pub fn PluginInstance.render_view(
         },
     }
     inst.cur_output.clear()
-    .Ok(plugin.sanitize_view(decoded))
+    .Ok(plugin.sanitize_view_for_grants(decoded, inst.grants))
 }
 
 /// Close the instance, cancelling timers and in-flight HTTP tracking, clearing scratch buffers,
@@ -419,6 +423,11 @@ pub fn PluginInstance.is_alive(inst: PluginInstance) -> bool {
 /// Return true if the instance has trapped.
 pub fn PluginInstance.is_trapped(inst: PluginInstance) -> bool {
     inst.trapped
+}
+
+/// Return the recorded `TrapInfo`, if the instance has trapped.
+pub fn PluginInstance.last_trap(inst: PluginInstance) -> Option<plugin.TrapInfo> {
+    inst.last_trap.clone()
 }
 
 /// Return the number of currently in-flight HTTP requests.
@@ -471,14 +480,19 @@ pub fn PluginInstance.logs(inst: PluginInstance) -> Vec<LogEntry> {
     inst.logs.entries()
 }
 
+/// Return the total number of log entries pushed to this instance (including evicted ones).
+pub fn PluginInstance.log_seq(inst: PluginInstance) -> u64 {
+    inst.logs.seq()
+}
+
 /// Return the earliest active timer deadline in monotonic milliseconds, if any.
 pub fn PluginInstance.next_timer_ms(inst: PluginInstance) -> Option<u64> {
     inst.timers.next_deadline_ms()
 }
 
-/// Drain and return all timers due at `now_mono_ms` as `(TimerId, dt_ms)` pairs.
-pub fn PluginInstance.drain_due_timers(mut inst: PluginInstance, now_mono_ms: u64) -> Vec<(plugin.TimerId, u32)> {
-    inst.timers.due(now_mono_ms)
+/// Pop and return the earliest timer due at `now_mono_ms` as `(TimerId, dt_ms)`, if any.
+pub fn PluginInstance.pop_due_timer(mut inst: PluginInstance, now_mono_ms: u64) -> Option<(plugin.TimerId, u32)> {
+    inst.timers.pop_due(now_mono_ms)
 }
 
 priv fn define_abi_imports(mut store: bwasm.Store, mut linker: bwasm.Linker) {
@@ -748,6 +762,7 @@ priv fn record_trap(mut inst: PluginInstance, reason: str, fuel_limit: u64, at_m
 priv fn record_trap_with_fuel(mut inst: PluginInstance, reason: str, fuel_used: u64, at_ms: i64) -> plugin.TrapInfo {
     let info = make_trap(reason, fuel_used, at_ms)
     inst.trapped = true
+    inst.last_trap = .Some(info.clone())
     inst.cur_input.clear()
     inst.cur_output.clear()
     inst.last_reply.clear()

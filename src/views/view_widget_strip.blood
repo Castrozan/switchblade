@@ -1,6 +1,15 @@
 /// Root widget strip renderer extracted from view.blood.
 namespace switchblade
 
+priv const WIDGET_ICON_SIZE: f32 = 18.0
+priv const WIDGET_ICON_RADIUS: f32 = 4.0
+
+/// Thumbnail request matching the Latest Clip widget miniature in the Root widget strip.
+@budget(max_heap_allocs: 0)
+priv fn widget_clip_thumb_req() -> ThumbReq {
+    thumb_req_for_pt(ICON_IMAGE_FILE, ui.Rect { x: 0.0, y: 0.0, w: WIDGET_ICON_SIZE, h: WIDGET_ICON_SIZE }, WIDGET_ICON_RADIUS)
+}
+
 /// A short ease on a widget's ink only. Never move the cards or delay keyboard
 /// focus: painting, clicking and scrolling keep using the same rectangles.
 @derive(Copy)
@@ -36,15 +45,26 @@ pub fn WidgetBlend.drive(mut b: WidgetBlend, goal: f32, now: f64, snap: bool) ->
 @derive(Copy)
 pub struct WidgetSlotMotion {
     pub kind: Option<WidgetKind> = .None
+    pub key_hash: u64 = 0
     pub blend: WidgetBlend = WidgetBlend {}
     pub arrival: f64 = 0.0
 }
 
 pub struct WidgetMotion {
     pub strip: [WidgetSlotMotion; 3] = [WidgetSlotMotion {}; 3]
-    pub switches: [WidgetSlotMotion; 7] = [WidgetSlotMotion {}; 7]
+    pub switches: Vec<WidgetSlotMotion> = []
     pub ready: bool = false
     pub time: f64 = 0.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn widget_key_hash(key: str) -> u64 {
+    if key.len() == 0 { return 0 }
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    for i: u64 in 0..key.len() {
+        h = (h ^ key.byte(i).to_u64()).wrapping_mul(1099511628211)
+    }
+    h
 }
 
 /// First summon is fully painted. Only newly occupied or replaced slots
@@ -56,10 +76,12 @@ priv fn widget_motion_frame(mut vs: LauncherViewState, mode: ViewMode, cards: Ve
     }
     vs.widget_motion.time = now
     for i in 0..WIDGET_STRIP_MAX {
-        let kind = if i < cards.len() { Option<WidgetKind>.Some(cards[i].kind) } else { Option<WidgetKind>.None }
-        if kind != vs.widget_motion.strip[i].kind {
+        let (kind, key_hash): (Option<WidgetKind>, u64) = if i < cards.len() {
+            (Option<WidgetKind>.Some(cards[i].kind), widget_key_hash(cards[i].plugin_key))
+        } else { (Option<WidgetKind>.None, 0) }
+        if kind != vs.widget_motion.strip[i].kind || key_hash != vs.widget_motion.strip[i].key_hash {
             let arrival = if vs.widget_motion.ready && !vs.frame_snap { now } else { 0.0 }
-            vs.widget_motion.strip[i] = WidgetSlotMotion { kind, arrival }
+            vs.widget_motion.strip[i] = WidgetSlotMotion { kind, key_hash, arrival }
         } else if vs.frame_snap { vs.widget_motion.strip[i].arrival = 0.0 }
     }
     vs.widget_motion.ready = true
@@ -67,12 +89,20 @@ priv fn widget_motion_frame(mut vs: LauncherViewState, mode: ViewMode, cards: Ve
 
 /// The thumb follows its own row's setting. Reordering or replacing the row
 /// must not animate a switch from the previous occupant's position.
-priv fn widget_switch_progress(mut vs: LauncherViewState, i: u64, kind: WidgetKind, on: bool) -> f32 {
-    if i >= vs.widget_motion.switches.len() { return if on { 1.0 } else { 0.0 } }
+priv fn widget_switch_progress(mut vs: LauncherViewState, i: u64, kind: WidgetKind, plugin_key: str, on: bool) -> f32 {
+    let need = i + 1
+    if vs.widget_motion.switches.len() < need {
+        vs.widget_motion.switches.reserve(need - vs.widget_motion.switches.len())
+        while vs.widget_motion.switches.len() < need {
+            vs.widget_motion.switches.push(WidgetSlotMotion {})
+        }
+    }
     let slot = vs.widget_motion.switches[i]
     let id = Option<WidgetKind>.Some(kind)
-    let snap = vs.frame_snap || vs.widget_motion.time <= 0.0 || slot.kind != id
+    let key_hash = widget_key_hash(plugin_key)
+    let snap = vs.frame_snap || vs.widget_motion.time <= 0.0 || slot.kind != id || slot.key_hash != key_hash
     slot.kind = id
+    slot.key_hash = key_hash
     let p = slot.blend.drive(if on { 1.0 } else { 0.0 }, vs.widget_motion.time, snap)
     vs.widget_motion.switches[i] = slot
     if p != slot.blend.target { vs.any_active = true }
@@ -90,6 +120,7 @@ pub struct WidgetStripOptions {
     pub interactive_hover: bool = true
     pub actions_open: bool = false
     pub show_rule: bool = true
+    pub now_subsec_ms: u64 = 0
 }
 
 priv fn view_emit_widget_strip(
@@ -142,13 +173,13 @@ priv fn view_emit_widget_strip(
         }
         let slot_x = r.x + PAD_INNER
         let right_edge: f32 = if has_action { jr.x - 10.0 } else { r.right() - PAD_INNER }
-        let icon_r = ui.Rect { x: slot_x + 2.0, y: r.y + 9.0, w: 18.0, h: 18.0 }
+        let icon_r = ui.Rect { x: slot_x + 2.0, y: r.y + 9.0, w: WIDGET_ICON_SIZE, h: WIDGET_ICON_SIZE }
         if aw.icon_kind == ICON_IMAGE_FILE {
-            view_emit_icon(mut vs, icon_r, full_clip, aw.symbol, ICON_IMAGE_FILE, 0, 4.0, IconTint.Native)
+            view_emit_icon(mut vs, icon_r, full_clip, aw.symbol, ICON_IMAGE_FILE, 0, WIDGET_ICON_RADIUS, IconTint.Native)
         } else {
             view_emit_icon(mut vs, icon_r, full_clip, aw.symbol, ICON_SF_SYMBOL, 1, 14.5, IconTint.Role { ink: aw.icon_ink, state: State.Rest })
         }
-        view_emit_widget_text(mut vs, aw, r, slot_x + 32.0, right_edge, is_sel, now_s, full_clip)
+        view_emit_widget_text(mut vs, aw, r, slot_x + 32.0, right_edge, is_sel, now_s, options.now_subsec_ms, full_clip)
         if has_action {
             view_join_pill(mut vs, jr, full_clip, RADIUS_PILL - (jr.y - r.y), aw.action_label, aw.action_app_path, aw.action_symbol, pill_hov)
         }
@@ -169,10 +200,11 @@ priv fn view_emit_widget_strip(
 /// A widget card's text between `tx` and `right_edge`: an optional leading badge ("In 15m"), the
 /// title, its detail in quieter ink, and a quiet right-aligned trailing fact. The trailing fact drops
 /// first when the card is narrow, then the detail.
-priv fn view_emit_widget_text(mut vs: LauncherViewState, aw: ActiveWidget, r: ui.Rect, tx: f32, right_edge: f32, focused: bool, now_s: i64, full_clip: ui.Rect) needs { TextMeasure } {
+priv fn view_emit_widget_text(mut vs: LauncherViewState, aw: ActiveWidget, r: ui.Rect, tx: f32, right_edge: f32, focused: bool, now_s: i64, now_subsec_ms: u64, full_clip: ui.Rect) needs { TextMeasure } {
     let ty = r.y + 8.0
     let x = tx
-    let (badge, is_mono) = widget_live_badge(aw, now_s)
+    let now_ms = now_s * 1000 + (now_subsec_ms % 1000).to_i64()
+    let (badge, is_mono) = widget_live_badge_ms(aw, now_ms)
     if badge.len() > 0 {
         let w_u64: u64 = if is_mono { 4 } else { 1 }
         let w_u8: u8 = if is_mono { 4 } else { 1 }
@@ -182,7 +214,8 @@ priv fn view_emit_widget_text(mut vs: LauncherViewState, aw: ActiveWidget, r: ui
     }
     let title_w = view_text_w(aw.title, TYPE_LABEL, 1) + 2.0
     let det_w = if aw.detail.len() > 0 { view_text_w(aw.detail, TYPE_LABEL, 0) + 2.0 } else { 0.0 }
-    let trail_w = if aw.trail.len() > 0 { view_text_w(aw.trail, TYPE_UI, 0) + 2.0 } else { 0.0 }
+    let trail = widget_live_trail(aw, now_s)
+    let trail_w = if trail.len() > 0 { view_text_w(trail, TYPE_UI, 0) + 2.0 } else { 0.0 }
     let lead_w = title_w + (if det_w > 0.0 { 6.0 + det_w } else { 0.0 })
     let avail = right_edge - x
     // A quote must never drop its amount, currency or age, even in the third slot.
@@ -190,7 +223,7 @@ priv fn view_emit_widget_text(mut vs: LauncherViewState, aw: ActiveWidget, r: ui
         let meta = ui.Rect.new(x, r.y + 1.0, avail, 16.0)
         let (ticker, age) = meta.split_left(avail - trail_w - PAD_INNER, PAD_INNER)
         view_text(mut vs, ticker, full_clip, aw.title, size: TYPE_CHIP, weight: 1, ink: Ink.Quiet)
-        if trail_w > 0.0 { view_text(mut vs, age, full_clip, aw.trail, size: TYPE_CHIP, align: 2, ink: Ink.Quiet) }
+        if trail_w > 0.0 { view_text(mut vs, age, full_clip, trail, size: TYPE_CHIP, align: 2, ink: Ink.Quiet) }
         view_text(mut vs, meta.offset(0.0, 16.0).with_h(18.0), full_clip, aw.detail, size: TYPE_LABEL, weight: WEIGHT_TABULAR_MEDIUM)
         return ()
     }
@@ -203,6 +236,6 @@ priv fn view_emit_widget_text(mut vs: LauncherViewState, aw: ActiveWidget, r: ui
         view_ink_text(mut vs, title_r.offset(title_r.w + 6.0, 0.0).with_w(det_w), full_clip, aw.detail, TYPE_LABEL, 0, 0, Ink.Quiet, State.Rest)
     }
     if show_trail {
-        view_ink_text(mut vs, ui.Rect { x: right_edge - trail_w, y: ty + 0.5, w: trail_w, h: 19.0 }, full_clip, aw.trail, TYPE_UI, 0, 2, Ink.Faint, State.Rest)
+        view_ink_text(mut vs, ui.Rect { x: right_edge - trail_w, y: ty + 0.5, w: trail_w, h: 19.0 }, full_clip, trail, TYPE_UI, 0, 2, Ink.Faint, State.Rest)
     }
 }

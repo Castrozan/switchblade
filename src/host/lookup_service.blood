@@ -14,8 +14,13 @@ pub service Lookup {
     fn ocr_drain(host: HostHandle) -> Vec<str>
     fn screen_ocr(host: HostHandle) -> bool
     fn screen_ocr_read(host: HostHandle) -> str
+    fn screen_capture(host: HostHandle, mode: u64, home: str) -> bool
+    fn screen_capture_read(host: HostHandle) -> str
     fn screenshots_search(host: HostHandle, seq: u64, query: str) -> bool
     fn screenshots_read(host: HostHandle) -> str
+    fn translate_available() -> bool
+    fn translate_request(host: HostHandle, seq: u64, src: str, dst: str, text: str) -> bool
+    fn translate_read(host: HostHandle) -> str
 }
 
 /// `Lookup` on the native `DesktopHost` dictionary, semantic emoji, Vision OCR, and Spotlight bridges.
@@ -69,6 +74,17 @@ pub layer Lookup.Live: Lookup needs { switchblade_host.DesktopHost } {
         HostReadOp.ScreenOcrRead.read(host.raw)
     }
 
+    fn screen_capture(host: HostHandle, mode: u64, home: str) -> bool {
+        if host.raw == 0 || home.len() == 0 { return false }
+        let dir = host_data_path(home, "chat-paste")
+        let b = std.bytes.of_str(dir)
+        switchblade_host.DesktopHost.screen_capture(host.raw, mode, b.view_of()) != 0
+    }
+
+    fn screen_capture_read(host: HostHandle) -> str {
+        HostReadOp.ScreenCaptureRead.read(host.raw)
+    }
+
     fn screenshots_search(host: HostHandle, seq: u64, query: str) -> bool {
         if host.raw == 0 { return false }
         let b = std.bytes.of_str(query)
@@ -82,6 +98,27 @@ pub layer Lookup.Live: Lookup needs { switchblade_host.DesktopHost } {
             let n = switchblade_host.DesktopHost.screenshots_read(host.raw, mut buf)
             host_bytes_to_str(buf, n, false)
         }
+    }
+
+    fn translate_available() -> bool {
+        switchblade_host.DesktopHost.translate_available() != 0
+    }
+
+    fn translate_request(host: HostHandle, seq: u64, src: str, dst: str, text: str) -> bool {
+        if seq == 0 {
+            let empty: Vec<u8> = []
+            return switchblade_host.DesktopHost.translate_request(host.raw, 0, empty.view_of(), empty.view_of(), empty.view_of()) != 0
+        }
+        if host.raw == 0 || src.len() == 0 || dst.len() == 0 || text.len() == 0 || text.len() > 6000 { return false }
+        let sb = std.bytes.of_str(src)
+        let db = std.bytes.of_str(dst)
+        let tb = std.bytes.of_str(text)
+        switchblade_host.DesktopHost.translate_request(host.raw, seq, sb.view_of(), db.view_of(), tb.view_of()) != 0
+    }
+
+    fn translate_read(host: HostHandle) -> str {
+        if host.raw == 0 { return "" }
+        HostReadOp.TranslateRead.read(host.raw)
     }
 }
 
@@ -97,6 +134,11 @@ pub layer Lookup.Demo: Lookup {
     fn ocr_drain(host: HostHandle) -> Vec<str> { let _ = host; [] }
     fn screen_ocr(host: HostHandle) -> bool { let _ = host; false }
     fn screen_ocr_read(host: HostHandle) -> str { let _ = host; "" }
+    fn screen_capture(host: HostHandle, mode: u64, home: str) -> bool { let _ = host; let _ = mode; let _ = home; false }
+    fn screen_capture_read(host: HostHandle) -> str { let _ = host; "" }
     fn screenshots_search(host: HostHandle, seq: u64, query: str) -> bool { let _ = host; let _ = seq; let _ = query; false }
     fn screenshots_read(host: HostHandle) -> str { let _ = host; "" }
+    fn translate_available() -> bool { false }
+    fn translate_request(host: HostHandle, seq: u64, src: str, dst: str, text: str) -> bool { let _ = host; let _ = seq; let _ = src; let _ = dst; let _ = text; false }
+    fn translate_read(host: HostHandle) -> str { let _ = host; "" }
 }

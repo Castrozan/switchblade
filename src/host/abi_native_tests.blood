@@ -83,3 +83,52 @@ test "macOS clipboard changeCount watcher compiles under -Werror and passes with
         }
     }
 }
+test "macOS file watcher harness compiles under -Werror and passes root, rename, and drop checks" {
+    provide { std.sys.Host } {
+        let harness = std.sys.Fs.read_text("tests/watch_mac_test.m")?
+        assert harness.contains("test_dropped_events") && harness.contains("test_case_only_rename")
+        if Platform.detect().is_macos() {
+            let pid = std.sys.Process.pid()
+            let bin_path = "/tmp/switchblade_watch_mac_test_${pid}.bin"
+            let ccmd = std.sys.command("xcrun")
+            for a: str in [
+                "clang", "-std=c23", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror",
+                "-Ilibs/switchblade_host/mac", "-Ilibs/ui/mac",
+                "-framework", "Cocoa", "-framework", "CoreServices",
+                "tests/watch_mac_test.m",
+                "-o", bin_path.clone(),
+            ] {
+                std.sys.arg(mut ccmd, a)
+            }
+            let cout = std.sys.Process.run_status(ccmd)?
+            if !(cout.status is std.sys.Exit.Code { code: 0 }) {
+                let rm_fail = std.sys.command("rm")
+                for a: str in ["-f", bin_path.clone()] { std.sys.arg(mut rm_fail, a) }
+                let _ = std.sys.Process.run_status(rm_fail)?
+                assert false
+            }
+            let rcmd = std.sys.command(bin_path)
+            let rout = std.sys.Process.run_status(rcmd)?
+            let rm_cmd = std.sys.command("rm")
+            for a: str in ["-f", bin_path] { std.sys.arg(mut rm_cmd, a) }
+            let _ = std.sys.Process.run_status(rm_cmd)?
+            assert rout.status is std.sys.Exit.Code { code: 0 }
+        }
+    }
+}
+
+test "offline Apple Translation ABI code and symbols match across macOS, Linux, and Windows" {
+    provide { std.sys.Host } {
+        let abi = std.sys.Fs.read_text("libs/switchblade_host/mac/switchblade_abi.h")?
+        let mac = std.sys.Fs.read_text("libs/switchblade_host/mac/translate_mac.m")?
+        let lin = std.sys.Fs.read_text("libs/gui2/linux/os_linux_scripts_tools.c")?
+        let win = std.sys.Fs.read_text("libs/switchblade_host/win/stubs_win.c")?
+        assert abi.contains("#define SWITCHBLADE_MENU_TRANSLATE_READY 417")
+        assert MENU_TRANSLATE_READY == 417
+        let ev = host_event_zero()
+        assert host_menu_event(ui.HostEvent { a: MENU_TRANSLATE_READY, ..ev }) == HostMenuEvent.TranslateReady
+        for sym in [" switchblade_mac_translate_available(", " switchblade_mac_translate_request(", " switchblade_mac_translate_read("] {
+            assert abi.contains(sym) && mac.contains(sym) && lin.contains(sym) && win.contains(sym)
+        }
+    }
+}

@@ -41,7 +41,7 @@ if [ ! -x "$BLOOD" ]; then
   exit 1
 fi
 ensure_std_store || { echo "build.sh: stdlib setup failed." >&2; exit 1; }
-DB="$ROOT/.blood/store"
+DB="${BLOOD_DB:-$ROOT/.blood/store}"
 
 # GitHub Actions exports CI=true and runs `build.sh --release --unsigned`, so a CI build gates
 # the release on the full suite; a local dev build stays fast unless SWITCHBLADE_RUN_TESTS=1.
@@ -110,10 +110,13 @@ BUNDLE_BUILD="${SWITCHBLADE_BUILD_NUMBER:-1}"
 "$ROOT/scripts/write-build-info.sh" "$BUNDLE_VER" "$BUNDLE_CHANNEL" "$URL_SCHEME"
 
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
+# Build the optional macOS 26+ Apple Translation Swift archive (or SDK < 26 stub) before linking.
+bash "$ROOT/scripts/build-translate-mac.sh"
 # The pinned Blood toolchain synchronizes changed sources during build and test.
 
 if [ "$FAST_MODE" != "1" ] && [ "$SWITCHBLADE_RUN_TESTS" = "1" ]; then
   "$ROOT/scripts/test.sh"
+  "$ROOT/scripts/test-mac-host.sh"
 fi
 
 APP="$ROOT/.build/$APP_BUNDLE_DIR"
@@ -145,7 +148,7 @@ fi
 # Evict cached FFI C/ObjC objects when native host sources or headers change.
 C_STAMP="$DB/objs/.c-stamp"
 if [ -d "$DB/objs" ]; then
-  if [ ! -f "$C_STAMP" ] || [ -n "$(find "$ROOT/libs/ui" "$ROOT/libs/switchblade_host/mac" -type f \( -name '*.m' -o -name '*.c' -o -name '*.h' -o -name '*.inc' -o -name '*.metallib' \) -newer "$C_STAMP" -print -quit 2>/dev/null)" ]; then
+  if [ ! -f "$C_STAMP" ] || [ -n "$(find "$ROOT/libs/ui" "$ROOT/libs/switchblade_host/mac" -type f \( -name '*.m' -o -name '*.c' -o -name '*.h' -o -name '*.inc' -o -name '*.swift' -o -name '*.metallib' \) -newer "$C_STAMP" -print -quit 2>/dev/null)" ]; then
     rm -f "$DB/objs/"c*.o
   fi
 fi
@@ -189,7 +192,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSCalendarsFullAccessUsageDescription</key><string>Switchblade displays and creates calendar events and opens meeting links locally.</string>
   <key>NSCalendarsUsageDescription</key><string>Switchblade displays and creates calendar events and opens meeting links locally.</string>
   <key>NSCameraUsageDescription</key><string>Switchblade previews your camera locally in Camera Mirror mode.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Switchblade uses Automation to list or switch your open browser tabs, save the current page, and run system or media commands you trigger.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Switchblade uses Automation to show Now Playing info from music apps and browsers, list or switch open browser tabs, save the current page, and run system or media commands you trigger.</string>
   <key>NSBluetoothAlwaysUsageDescription</key><string>Switchblade lists your paired Bluetooth devices and connects or disconnects them locally.</string>
   <key>NSBluetoothPeripheralUsageDescription</key><string>Switchblade lists your paired Bluetooth devices and connects or disconnects them locally.</string>
   <key>NSContactsUsageDescription</key><string>Switchblade searches your contacts and shows upcoming birthdays locally in memory.</string>

@@ -136,6 +136,7 @@ priv fn oc_test_widgets(cfg: WidgetConfig, sessions: Vec<OpenCodeSession>, now_s
         ClipboardHistory.new(),
         ChatState.new(1),
         CatalogIndex.new(),
+        OverrideStore.new(),
         now_s,
         0,
     )
@@ -451,47 +452,108 @@ test "first live quick-chat submit reserves the next session generation so a res
             let host = HostHandle { raw: 0 }
 
             // Run 1 starts on slot 1; sending turn 1 keeps slot 1 in memory and saves slot 2 on disk.
-            assert load_chat_gen(home) == 1
+            assert load_chat_gen(home).0 == 1
             let st1 = LauncherState {
                 home: home.clone(),
                 idx: SearchIndex.from_entries([]),
-                chat: ChatState.new(load_chat_gen(home)),
+                chat: ChatState.new(load_chat_gen(home).0),
                 visible: true,
             }
             assert st1.is_live() && ChatState.session_id(st1.chat) == "ses_switchblade_quick_1"
             app_chat_submit(mut st1, host, "Remember this word: pineapple", 1_000_000_000)
             assert ChatState.session_id(st1.chat) == "ses_switchblade_quick_1"
-            assert load_chat_gen(home) == 2
+            assert load_chat_gen(home).0 == 2
 
             // A follow-up in the same run stays on slot 1 without bumping the saved slot again.
             app_chat_submit(mut st1, host, "Follow-up in same run", 2_000_000_000)
             assert ChatState.session_id(st1.chat) == "ses_switchblade_quick_1"
-            assert load_chat_gen(home) == 2
+            assert load_chat_gen(home).0 == 2
 
             // Simulated restart before the idle reset opens empty on the unused slot 2.
             let st2 = LauncherState {
                 home: home.clone(),
                 idx: SearchIndex.from_entries([]),
-                chat: ChatState.new(load_chat_gen(home)),
+                chat: ChatState.new(load_chat_gen(home).0),
                 visible: true,
             }
             assert st2.chat.turns.len() == 0 && ChatState.session_id(st2.chat) == "ses_switchblade_quick_2"
             app_chat_new_thread(mut st2, host, 3_000_000_000)
             assert ChatState.session_id(st2.chat) == "ses_switchblade_quick_2"
-            assert load_chat_gen(home) == 2
+            assert load_chat_gen(home).0 == 2
 
             // Submitting on slot 2 reserves slot 3 for the next restart; New Thread moves cleanly to 3.
             app_chat_submit(mut st2, host, "Which word?", 4_000_000_000)
             assert ChatState.session_id(st2.chat) == "ses_switchblade_quick_2"
-            assert load_chat_gen(home) == 3
+            assert load_chat_gen(home).0 == 3
             app_chat_new_thread(mut st2, host, 5_000_000_000)
             assert ChatState.session_id(st2.chat) == "ses_switchblade_quick_3"
-            assert load_chat_gen(home) == 3
+            assert load_chat_gen(home).0 == 3
 
             // Steering an adopted session does not consume a quick-chat generation.
             ChatState.adopt(mut st2.chat, "ses_existing_1", "Existing", "repo")
             app_chat_submit(mut st2, host, "Steer note", 6_000_000_000)
-            assert load_chat_gen(home) == 3
+            assert load_chat_gen(home).0 == 3
         }
     }
+}
+
+priv fn ost_serve_refresh(
+    mut st: LauncherState,
+    mut vs: LauncherViewState,
+    host: HostHandle,
+    from: u64,
+    now_ns: u64,
+    perm_status: u16,
+    perm_body: str,
+) -> u64 needs { AppServices, HttpSimControl, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    app_oc_refresh_sessions(mut st, host, now_ns)
+    let i = from
+    loop {
+        let reqs = HttpSimControl.requests()
+        if i >= reqs.len() { return i }
+        let req = reqs[i].clone()
+        let ev = if req.url.contains("/permission") {
+            sim_http_resp(req.req_id, perm_status, perm_body, 0)
+        } else if req.url.contains("/api/session/active") {
+            sim_http_resp(req.req_id, 200, "{\"data\":{\"ses_work\":true}}", 0)
+        } else if req.url.contains("/api/session?") {
+            sim_http_resp(req.req_id, 200, cst_default_sessions(), 0)
+        } else {
+            sim_http_resp(req.req_id, 200, "{\"data\":{}}", 0)
+        }
+        HttpSimControl.push_event(ev, false)
+        app_http_on_ready(mut st, mut vs, host, now_ns + 1_000)
+        i += 1
+    }
+}
+
+test "session refresh clears stale permission only when /permission probe succeeds empty (#1841)" {
+    provide { std.sys.Host, HttpSimStore, AppTest } { provide { Http.Sim, Clipboard.None, Windows.None, Apps.None } {
+        let host = HostHandle { raw: 1 }
+        let vs = LauncherViewState.new()
+        let st = cst_launcher()
+        let open_perm = "{\"data\":[{\"id\":\"per_99\",\"action\":\"bash\"}]}"
+
+        // Initial refresh sees a pending permission.
+        let seen = ost_serve_refresh(mut st, mut vs, host, 0, 1_000, 200, open_perm)
+        assert oc_sessions_status_for(st.live.oc_sessions, "ses_work") == Option<OcStatus>.Some(OcStatus.Permission)
+        assert oc_sessions_perm_id_for(st.live.oc_sessions, "ses_work") == "per_99"
+
+        // A failed or malformed /permission probe must keep the known pending request.
+        seen = ost_serve_refresh(mut st, mut vs, host, seen, 10_000_000_000, 500, "")
+        assert oc_sessions_status_for(st.live.oc_sessions, "ses_work") == Option<OcStatus>.Some(OcStatus.Permission)
+        assert oc_sessions_perm_id_for(st.live.oc_sessions, "ses_work") == "per_99"
+
+        seen = ost_serve_refresh(mut st, mut vs, host, seen, 20_000_000_000, 200, "not-json")
+        assert oc_sessions_status_for(st.live.oc_sessions, "ses_work") == Option<OcStatus>.Some(OcStatus.Permission)
+        assert oc_sessions_perm_id_for(st.live.oc_sessions, "ses_work") == "per_99"
+
+        // A valid empty /permission reply clears the stale approval state back to Busy.
+        let _ = ost_serve_refresh(mut st, mut vs, host, seen, 30_000_000_000, 200, "{\"data\":[]}")
+        assert oc_sessions_status_for(st.live.oc_sessions, "ses_work") == Option<OcStatus>.Some(OcStatus.Busy)
+        assert oc_sessions_perm_id_for(st.live.oc_sessions, "ses_work") == ""
+        if oc_widget_summary(st.live.oc_sessions) is .Some((badge, _, _, _)) {
+            assert !badge.contains("approval")
+        }
+    } }
 }

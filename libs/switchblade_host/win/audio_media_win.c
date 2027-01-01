@@ -5,11 +5,11 @@
 // (os_linux_scripts.c audio + media_linux.c), keeping their exact C signatures, TSV wire formats
 // and async request/drain conventions:
 //   audio_read          "VOL\t<pct>\t<muted>\t<has_vol>\n" then
-//                       "DEV\t<id>\t<in|out>\t<default>\t<transport>\t<name>\n" per endpoint
+//                       "DEV\t<id>\t<in|out>\t<default>\t<transport>\t<name>[\t\t<group_hash>]\n" per endpoint
 //   audio_set_default   undocumented IPolicyConfig::SetDefaultEndpoint (console/multimedia/comms)
 //   audio_set_volume    IAudioEndpointVolume master volume scalar, unmutes when pct > 0
 //   audio_set_mute      IAudioEndpointVolume mute flag, falling back to a 0/restore volume
-//   media_request/read  last-wins row "NOW\tstatus\tapp\tbundle\ttitle\tartist\talbum\tpos\tdur\tart\n"
+//   media_request/read  last-wins row "NOW\tstatus\tapp\tbundle\ttitle\tartist\talbum\tpos\tdur\tart\trate_x1000\n"
 //   media_command       Windows.Media.Control Try*Async (distinct play/pause); queues (2) on the
 //                       serial worker, with a media-key fallback only when it never started or
 //                       was rejected
@@ -39,6 +39,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+
+#include "media_win_core.h"
 
 // libs/ui/win/ui_host_abi.h exports, declared here so this slice compiles stand-alone.
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
@@ -84,6 +86,11 @@ static const PROPERTYKEY k_pkey_friendly_name = {
 };
 static const PROPERTYKEY k_pkey_enumerator_name = {
     { 0xA45C254E, 0xDF1C, 0x4EFD, { 0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0 } }, 24
+};
+// DEVPKEY_Device_ContainerId ({8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c}, 2): shared across the render
+// and capture endpoints of one physical headset, distinct across two identical headsets.
+static const PROPERTYKEY k_pkey_container_id = {
+    { 0x8C7ED206, 0x3F8A, 0x4827, { 0xB3, 0xAB, 0xAE, 0x9E, 0x1F, 0xAE, 0xFC, 0x6C } }, 2
 };
 
 // ============================================================================
@@ -223,6 +230,31 @@ static void sb_prop_string(IMMDevice *dev, const PROPERTYKEY *key, wchar_t *out,
     IPropertyStore_Release(ps);
 }
 
+static bool sb_prop_container_hash(IMMDevice *dev, char out_hex[SB_AUDIO_GROUP_HEX + 1u]) {
+    if (!out_hex) return false;
+    out_hex[0] = '\0';
+    IPropertyStore *ps = NULL;
+    if (!dev || FAILED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &ps)) || !ps) return false;
+    PROPVARIANT pv;
+    PropVariantInit(&pv);
+    GUID g;
+    memset(&g, 0, sizeof(g));
+    bool have = false;
+    if (SUCCEEDED(IPropertyStore_GetValue(ps, &k_pkey_container_id, &pv))) {
+        if (pv.vt == VT_CLSID && pv.puuid) {
+            g = *pv.puuid;
+            have = true;
+        } else if (pv.vt == VT_LPWSTR && pv.pwszVal && SUCCEEDED(CLSIDFromString(pv.pwszVal, &g))) {
+            have = true;
+        }
+    }
+    PropVariantClear(&pv);
+    IPropertyStore_Release(ps);
+    if (!have) return false;
+    return sb_audio_container_group_hash((uint32_t)g.Data1, (uint16_t)g.Data2, (uint16_t)g.Data3,
+                                         g.Data4, out_hex);
+}
+
 // The macOS transport vocabulary, inferred from the endpoint's enumerator (USB / BTHENUM / HDAUDIO
 // / SWD) with the friendly name as a Bluetooth fallback.
 static const char *sb_transport_word(const wchar_t *enumerator, const wchar_t *friendly) {
@@ -284,10 +316,19 @@ static size_t sb_append_endpoints(uint8_t *buf, size_t cap, size_t off, IMMDevic
             char clean[SB_AUDIO_NAME_MAX];
             sb_tsv_from_wide(name, clean, sizeof(clean));
             if (clean[0]) {
-                off = sb_append(buf, cap, off, "DEV\t%lu\t%s\t%d\t%s\t%s\n",
-                                (unsigned long)sb_device_hash(id), input ? "in" : "out",
-                                is_default ? 1 : 0,
-                                sb_transport_word(enumerator, name), clean);
+                char group_hex[SB_AUDIO_GROUP_HEX + 1u];
+                bool has_group = sb_prop_container_hash(dev, group_hex);
+                if (has_group) {
+                    off = sb_append(buf, cap, off, "DEV\t%lu\t%s\t%d\t%s\t%s\t\t%s\n",
+                                    (unsigned long)sb_device_hash(id), input ? "in" : "out",
+                                    is_default ? 1 : 0,
+                                    sb_transport_word(enumerator, name), clean, group_hex);
+                } else {
+                    off = sb_append(buf, cap, off, "DEV\t%lu\t%s\t%d\t%s\t%s\n",
+                                    (unsigned long)sb_device_hash(id), input ? "in" : "out",
+                                    is_default ? 1 : 0,
+                                    sb_transport_word(enumerator, name), clean);
+                }
                 (*emitted)++;
             }
         }
@@ -337,6 +378,10 @@ uint64_t switchblade_mac_audio_read(uint8_t *buf, uint64_t cap) {
     }
     sb_com_leave(&com);
     return rc;
+}
+
+uint64_t switchblade_mac_audio_read_passive(uint8_t *buf, uint64_t cap) {
+    return switchblade_mac_audio_read(buf, cap);
 }
 
 // ============================================================================
@@ -545,8 +590,6 @@ uint64_t switchblade_mac_audio_set_mute(uint64_t muted) {
 #define SB_MEDIA_WAIT_MS          2000u
 #define SB_MEDIA_PROPS_WAIT_MS    1000u
 #define SB_MEDIA_COMMAND_WAIT_MS  750u
-// 7 days keeps the 100 ns span arithmetic well inside int64 for any real track/podcast.
-#define SB_MEDIA_MS_MAX           (7LL * 24LL * 3600LL * 1000LL)
 // switchblade_mac_media_command returns 1 only for a synchronous host that confirmed the command.
 // This slice is asynchronous: it queues the command and returns 2 so a caller can tell the two apart.
 #define SB_MEDIA_COMMAND_QUEUED   2u
@@ -710,13 +753,23 @@ struct SbMediaProps {
     const SbMediaPropsVtbl *vtbl;
 };
 
+// Windows.Foundation.IReference<double> (nullable PlaybackRate).
+typedef struct SbWinrtDoubleRef SbWinrtDoubleRef;
+typedef struct SbWinrtDoubleRefVtbl {
+    SB_WINRT_BASE;
+    HRESULT (STDMETHODCALLTYPE *get_Value)(SbWinrtDoubleRef *self, double *out);
+} SbWinrtDoubleRefVtbl;
+struct SbWinrtDoubleRef {
+    const SbWinrtDoubleRefVtbl *vtbl;
+};
+
 typedef struct SbMediaPlaybackInfoVtbl {
     SB_WINRT_BASE;
     void *get_controls;
     HRESULT (STDMETHODCALLTYPE *get_PlaybackStatus)(SbMediaPlaybackInfo *self, int32_t *out);
     void *get_playback_type;
     void *get_auto_repeat_mode;
-    void *get_playback_rate;
+    HRESULT (STDMETHODCALLTYPE *get_PlaybackRate)(SbMediaPlaybackInfo *self, SbWinrtDoubleRef **out);
     void *get_is_shuffle_active;
 } SbMediaPlaybackInfoVtbl;
 struct SbMediaPlaybackInfo {
@@ -867,11 +920,13 @@ typedef struct {
     char album[SB_MEDIA_FIELD_MAX];
     int64_t pos_ms;
     int64_t dur_ms;
+    int64_t rate_x1000;
 } SbMediaSnap;
 
 static void sb_media_snap_stopped(SbMediaSnap *snap) {
     memset(snap, 0, sizeof(*snap));
     snprintf(snap->status, sizeof(snap->status), "%s", "stopped");
+    snap->rate_x1000 = SB_MEDIA_RATE_DEFAULT;
 }
 
 // GlobalSystemMediaTransportControlsSessionPlaybackStatus: Closed 0, Opened 1, Changing 2,
@@ -921,26 +976,15 @@ static void sb_media_timeline_fill(SbMediaSession *session, SbMediaSnap *snap) {
     (void)timeline->vtbl->get_LastUpdatedTime(timeline, &updated);
     sb_winrt_release(timeline);
 
-    int64_t span = (end > start && start >= 0) ? end - start : 0;
-    if (span > 0 && span / 10000 <= SB_MEDIA_MS_MAX) snap->dur_ms = span / 10000;
-    int64_t rel = (start >= 0 && pos > start) ? pos - start : (pos > 0 ? pos : 0);
-    if (snap->dur_ms > 0) {
-        int64_t limit = snap->dur_ms * 10000;
-        if (rel > limit) rel = limit;
-    }
-    // Position is sampled at LastUpdatedTime; advance a playing track by the sample age.
+    // Position is sampled at LastUpdatedTime; advance a playing track by the rate-scaled sample age.
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     int64_t now = ((int64_t)ft.dwHighDateTime << 32) | (int64_t)ft.dwLowDateTime;
-    if (strcmp(snap->status, "playing") == 0 && updated > 0 && updated <= now) {
-        int64_t age = now - updated;
-        if (age < 5LL * 1000LL * 10000LL && rel <= INT64_MAX - age) rel += age;
-    }
-    if (snap->dur_ms > 0) {
-        int64_t limit = snap->dur_ms * 10000;
-        if (rel > limit) rel = limit;
-    }
-    snap->pos_ms = rel / 10000;
+    bool playing = strcmp(snap->status, "playing") == 0;
+    SbMediaTimelineMs tl = sb_media_timeline_compute(start, end, pos, updated, now,
+                                                     playing, snap->rate_x1000);
+    snap->pos_ms = tl.pos_ms;
+    snap->dur_ms = tl.dur_ms;
 }
 
 // The art field stays empty like Linux's MPRIS slice: Windows exposes artwork only as a
@@ -994,6 +1038,14 @@ static bool sb_media_session_snapshot(SbMediaSession *session, SbMediaSnap *snap
         if (SUCCEEDED(info->vtbl->get_PlaybackStatus(info, &status))) {
             snprintf(snap->status, sizeof(snap->status), "%s", sb_media_status_word(status));
         }
+        SbWinrtDoubleRef *rate_ref = NULL;
+        if (SUCCEEDED(info->vtbl->get_PlaybackRate(info, &rate_ref)) && rate_ref) {
+            double rate = 0.0;
+            if (SUCCEEDED(rate_ref->vtbl->get_Value(rate_ref, &rate))) {
+                snap->rate_x1000 = sb_media_rate_x1000(rate);
+            }
+            sb_winrt_release(rate_ref);
+        }
         sb_winrt_release(info);
     }
     sb_media_timeline_fill(session, snap);
@@ -1020,17 +1072,9 @@ static bool sb_media_winrt_snapshot(SbMediaSnap *snap) {
 }
 
 static size_t sb_media_row(char *out, size_t cap, const SbMediaSnap *snap) {
-    if (!out || cap == 0u) return 0u;
-    int64_t pos = snap->pos_ms > 0 ? snap->pos_ms : 0;
-    int64_t dur = snap->dur_ms > 0 ? snap->dur_ms : 0;
-    int n = snprintf(out, cap, "NOW\t%s\t%s\t%s\t%s\t%s\t%s\t%lld\t%lld\t\n",
-                     snap->status, snap->app, snap->bundle, snap->title, snap->artist, snap->album,
-                     (long long)pos, (long long)dur);
-    if (n < 0) {
-        out[0] = 0;
-        return 0u;
-    }
-    return (size_t)n < cap ? (size_t)n : cap - 1u;
+    return sb_media_format_row(out, cap, snap->status, snap->app, snap->bundle,
+                               snap->title, snap->artist, snap->album,
+                               snap->pos_ms, snap->dur_ms, snap->rate_x1000);
 }
 
 // ----------------------------------------------------------------------------

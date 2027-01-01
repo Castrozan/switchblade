@@ -19,6 +19,7 @@ priv fn row_from_app(a: AppRecord, app_i: u64, pinned: bool, rc: RankReceipt) ->
         receipt: rc.clone(),
         app_idx: app_i.to_u32(),
         is_running: a.is_running,
+        can_run_as_admin: a.can_run_as_admin,
         is_pinned: pinned,
     }
 }
@@ -30,6 +31,27 @@ priv fn row_from_entry_rc(e: FileEntry, id: EntryId, move uk: str, pinned: bool,
         subtitle: e.dir_display.clone(),
         kind_label: idx_entry_kind_label(e),
         copy_text: e.path.clone(),
+        uri_key: uk,
+        hl_mask64: rc.hl_mask64,
+        rank_key: rc.rank_key,
+        receipt: rc.clone(),
+        is_pinned: pinned,
+        entry_id: id,
+    }
+}
+
+/// Build an Entry row directly from an index slot without materializing an intermediate `FileEntry`.
+/// `uk` must be the slot's `"file:<path>"` usage key.
+priv fn row_from_slot_rc(idx: SearchIndex, id: EntryId, move uk: str, pinned: bool, rc: RankReceipt) -> DisplayRow {
+    let i = id.raw.to_u64()
+    let s = idx.entries[i]
+    let copy_text = uk[5..uk.len()].clone()
+    DisplayRow {
+        kind: DisplayRowKind.Entry,
+        title: idx_name(idx, i).to_owned(),
+        subtitle: idx_dir_display(idx, i).to_owned(),
+        kind_label: idx_kind_label(s.kind, idx_ext(idx, i)),
+        copy_text,
         uri_key: uk,
         hl_mask64: rc.hl_mask64,
         rank_key: rc.rank_key,
@@ -58,15 +80,16 @@ priv fn row_from_cmd_rc(cmds: Vec<SystemCmd>, id: CmdId, pinned: bool, rc: RankR
     }
 }
 
-priv fn row_from_emoji(e: EmojiEntry) -> DisplayRow {
+priv fn row_from_emoji(e: EmojiEntry, tone: EmojiSkinTone) -> DisplayRow {
+    let glyph = emoji_entry_glyph(e, tone)
     DisplayRow {
         kind: DisplayRowKind.Emoji,
         title: e.name.clone(),
         subtitle: emoji_category_name(e.category),
         kind_label: "Emoji",
-        copy_text: e.glyph.clone(),
+        copy_text: glyph.clone(),
         uri_key: emoji_usage_key(e.glyph),
-        emoji_glyph: e.glyph.clone(),
+        emoji_glyph: glyph,
     }
 }
 
@@ -92,8 +115,10 @@ priv fn row_from_color(move col: ColorAnswer) -> DisplayRow {
 }
 
 priv fn quicklink_host_display(url: str) -> str {
-    let start: u64 = if std.text.starts_with(url, "https://") { "https://".len() }
-        else if std.text.starts_with(url, "http://") { "http://".len() }
+    if !quicklink_is_http_url(url) { return url.clone() }
+    let low = std.text.lower(url)
+    let start: u64 = if std.text.starts_with(low, "https://") { "https://".len() }
+        else if std.text.starts_with(low, "http://") { "http://".len() }
         else { 0 }
     let host_start = if std.text.starts_with(url[start..url.len()], "www.") { start + "www.".len() } else { start }
     let end: u64 = host_start
@@ -131,8 +156,9 @@ priv fn row_from_quicklink_match(m: QuicklinkMatch, stratum: u64) -> DisplayRow 
         kind: DisplayRowKind.Quicklink,
         title: m.title.clone(),
         subtitle: m.subtitle.clone(),
-        kind_label: if m.is_fallback && m.arg.len() > 0 { "Search Web" } else { "Quicklink" },
+        kind_label: if m.is_fallback && m.arg.len() > 0 && !m.custom_label { "Search Web" } else { "Quicklink" },
         copy_text: m.url.clone(),
+        uri_key: if !m.is_fallback && m.arg.len() == 0 { m.key.clone() } else { "" },
         rank_key: rk,
         quicklink_id: m.id,
         quicklink_key: m.key.clone(),
@@ -142,16 +168,26 @@ priv fn row_from_quicklink_match(m: QuicklinkMatch, stratum: u64) -> DisplayRow 
     }
 }
 
-priv fn row_from_process(p: ProcessEntry) -> DisplayRow {
+/// True when `row` is a fallback Quicklink row built for the current Root query (with or without
+/// a custom Action Label, which keeps `kind_label == "Quicklink"` instead of `"Search Web"`).
+@budget(max_heap_allocs: 0)
+priv fn row_is_quicklink_fallback(row: DisplayRow) -> bool {
+    row.kind is DisplayRowKind.Quicklink
+        && row.uri_key.len() == 0
+        && (row.kind_label == "Search Web" || row.rank_key == pack_rank_key(1, 10000, 10000, 0, 0))
+}
+
+priv fn row_from_process(p: ProcessEntry, query: str) -> DisplayRow {
+    let port = proc_matched_port(p, query)
     DisplayRow {
         kind: DisplayRowKind.Process,
-        title: proc_title(p),
-        subtitle: format_proc_meta(p),
-        kind_label: if p.port > 0 { "Port" } else { "Process" },
+        title: proc_title_for(p, port),
+        subtitle: format_proc_meta_for(p, port),
+        kind_label: if port > 0 { "Port" } else { "Process" },
         copy_text: "${p.pid}",
         proc_pid: p.pid,
-        proc_port: p.port,
-        sf_symbol: if p.port > 0 { "network" } else { "cpu" },
+        proc_port: port,
+        sf_symbol: if port > 0 { "network" } else { "cpu" },
         url: proc_app_bundle_path(p.command),
     }
 }

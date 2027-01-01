@@ -25,6 +25,41 @@ priv fn hit_test_tpl_field(count: u64, px: f32, py: f32) -> Option<u64> {
     .None
 }
 
+/// Byte offset in `s` after `count` UTF-8 scalar values, clamped to `s.len()`.
+priv fn tpl_scalar_offset(s: str, count: u64) -> u64 {
+    let pos: u64 = 0
+    for _ in 0..count {
+        if pos >= s.len() { break () }
+        pos = pos + std.text.decode_char(s, pos).len
+    }
+    pos
+}
+
+/// Nearest grapheme boundary in template field `index` at panel-space `px`, matching `view_emit_tpl_field`.
+priv fn tpl_field_caret_at(fld: TemplateField, inp: SnipEdField, index: u64, focused: bool, px: f32) -> u64 needs { TextMeasure } {
+    let r = tpl_field_rect(index)
+    let inner_x = r.x + QL_FORM_PAD_X
+    let inner_w = r.w - QL_FORM_PAD_X * 2.0
+    if fld.secret {
+        let shown = std.text.repeat("•", std.text.char_count(inp.text))
+        let c_clamp = utf8_floor(inp.text, std.num.min(inp.cursor, inp.text.len()))
+        let cur = if focused { std.text.char_count(inp.text[0..c_clamp]) * 3 } else { 0 }
+        let at = ti_field_caret_at(shown, cur, inner_x, inner_w, px, TYPE_LABEL)
+        return ti_grapheme_floor(inp.text, 0, tpl_scalar_offset(inp.text, at / 3))
+    }
+    let cur = if focused { inp.cursor } else { 0 }
+    ti_field_caret_at(inp.text, cur, inner_x, inner_w, px, TYPE_LABEL)
+}
+
+/// Focus template field `index` and collapse its selection to the clicked horizontal position `px`.
+priv fn tpl_field_place_caret(mut form: TemplateFormState, index: u64, focused: bool, px: f32) needs { TextMeasure } {
+    if index >= form.fields.len() || index >= form.inputs.len() { return () }
+    let pos = tpl_field_caret_at(form.fields[index], form.inputs[index], index, focused, px)
+    TemplateFormState.focus(mut form, index)
+    form.inputs[index].cursor = pos
+    form.inputs[index].anchor = pos
+}
+
 priv fn view_emit_tpl_field(mut vs: LauncherViewState, index: u64, fld: TemplateField, inp: SnipEdField, focused: bool, clip: ui.Rect) needs { TextMeasure } {
     let r = tpl_field_rect(index)
     let lr = ui.Rect { x: TPL_LABEL_X, y: r.y + 5.0, w: TPL_LABEL_W, h: 20.0 }
@@ -48,18 +83,25 @@ priv fn view_emit_tpl_field(mut vs: LauncherViewState, index: u64, fld: Template
         }
         return ()
     }
-    let full_w = view_text_w(inp.text, TYPE_LABEL, 0)
-    let caret_w = if inp.cursor == inp.text.len() { full_w } else { view_text_w(inp.text[0..inp.cursor].clone(), TYPE_LABEL, 0) }
+    let (shown, cur, anc): (str, u64, u64) = if fld.secret {
+        let c_clamp = utf8_floor(inp.text, std.num.min(inp.cursor, inp.text.len()))
+        let a_clamp = utf8_floor(inp.text, std.num.min(inp.anchor, inp.text.len()))
+        (std.text.repeat("•", std.text.char_count(inp.text)), std.text.char_count(inp.text[0..c_clamp]) * 3, std.text.char_count(inp.text[0..a_clamp]) * 3)
+    } else {
+        (inp.text.clone(), inp.cursor, inp.anchor)
+    }
+    let full_w = view_text_w(shown, TYPE_LABEL, 0)
+    let caret_w = if cur == shown.len() { full_w } else { view_text_w(shown[0..cur], TYPE_LABEL, 0) }
     let sx = if focused { ti_scroll_x(full_w, caret_w, inner_w) } else { 0.0 }
-    let (lo, hi): (u64, u64) = if focused { ti_sel_range(inp.text, inp.cursor, inp.anchor) } else { (0, 0) }
+    let (lo, hi): (u64, u64) = if focused { ti_sel_range(shown, cur, anc) } else { (0, 0) }
     if focused && hi > lo {
-        let x0 = inner_x - sx + view_text_w(inp.text[0..lo].clone(), TYPE_LABEL, 0)
-        let x1 = inner_x - sx + view_text_w(inp.text[0..hi].clone(), TYPE_LABEL, 0)
+        let x0 = inner_x - sx + view_text_w(shown[0..lo], TYPE_LABEL, 0)
+        let x1 = inner_x - sx + view_text_w(shown[0..hi], TYPE_LABEL, 0)
         if x1 - x0 > 0.5 {
-            view_fill(mut vs, ui.Rect { x: x0 - 1.5, y: r.y + pad_y, w: x1 - x0 + 3.0, h: 20.0 }, text_clip, 4.0, view_glass_themed(vs.th, GlassTone.AccentFill))
+            view_fill(mut vs, ui.Rect { x: x0 - 1.5, y: r.y + pad_y, w: x1 - x0 + 3.0, h: 20.0 }, text_clip, 4.0, view_glass_themed(vs.th, GlassTone.TextSelection))
         }
     }
-    view_text(mut vs, ui.Rect { x: inner_x - sx, y: r.y + pad_y, w: full_w + 16.0, h: 20.0 }, text_clip, inp.text, size: TYPE_LABEL, ink: Ink.Title)
+    view_text(mut vs, ui.Rect { x: inner_x - sx, y: r.y + pad_y, w: full_w + 16.0, h: 20.0 }, text_clip, shown, size: TYPE_LABEL, ink: Ink.Title)
     if focused && lo == hi {
         view_fill(mut vs, ui.Rect { x: inner_x + caret_w - sx, y: r.y + pad_y + 1.5, w: 1.5, h: caret_h }, text_clip, 0.75, view_glass_themed(vs.th, GlassTone.Caret))
     }
@@ -70,7 +112,7 @@ priv fn view_tpl_preview_text(st: LauncherState, form: TemplateFormState, now_s:
     match form.target {
         TemplateTarget.Snippet { content, .. } => snippet_expand_with_args(content, app_snippet_preview_ctx(st, now_s), form.fields, vals).text
         TemplateTarget.Quicklink { ql, query, .. } => quicklink_url_with_args(ql, tpl_quicklink_query(ql, query, vals), form.fields, vals)
-        TemplateTarget.None => ""
+        TemplateTarget.Script { .. } | TemplateTarget.None => ""
     }
 }
 
@@ -85,6 +127,11 @@ priv fn view_tpl_chrome(form: TemplateFormState) -> (str, str, str, str) {
             let sub = if ql.keyword.len() > 0 { "Quicklink · ${ql.keyword}" } else { "Quicklink" }
             let sym = if ql.symbol.len() > 0 { ql.symbol.clone() } else { "globe" }
             (ql.name.clone(), sub, sym, "Quicklink")
+        }
+        TemplateTarget.Script { sc, .. } => {
+            let sub = if sc.subtitle.len() > 0 { "Script · ${sc.subtitle}" } else { "Script" }
+            let sym = if sc.symbol.len() > 0 { sc.symbol.clone() } else { SCRIPT_DEFAULT_SYMBOL }
+            (sc.title.clone(), sub, sym, "Script")
         }
         TemplateTarget.None => ("", "", "text.quote", "Template")
     }
@@ -114,7 +161,7 @@ priv fn render_template_form_view(mut vs: LauncherViewState, st: LauncherState, 
         view_text(mut vs, note_r, clip, view_fit_text(tip, note_r.w, TYPE_MICRO, 0), size: TYPE_MICRO, ink: Ink.Faint)
     }
     let prev_y = note_y + 28.0
-    if TPL_PREVIEW_BOT - prev_y >= 64.0 {
+    if !(form.target is TemplateTarget.Script { .. }) && TPL_PREVIEW_BOT - prev_y >= 64.0 {
         let card = ui.Rect { x: TPL_INPUT_X, y: prev_y, w: TPL_INPUT_W, h: TPL_PREVIEW_BOT - prev_y }
         view_fill(mut vs, card, clip, RADIUS_INNER, view_glass_themed(vs.th, GlassTone.Card))
         view_text(mut vs, ui.Rect { x: card.x + 12.0, y: card.y + 10.0, w: card.w - 24.0, h: 15.0 }, clip, "PREVIEW", size: TYPE_MICRO, weight: 2, ink: Ink.Faint)
@@ -145,7 +192,8 @@ priv fn render_template_form_view(mut vs: LauncherViewState, st: LauncherState, 
 /// Discoverable named-field syntax hint rendered beneath the Quicklink editor's preview line.
 priv fn view_emit_ql_template_hint(mut vs: LauncherViewState, clip: ui.Rect) needs { TextMeasure } {
     let tip = "Named fields: {argument name=\"Name\" default=\"…\"}"
-    view_text(mut vs, ui.Rect { x: QL_FORM_INPUT_X, y: 334.0, w: QL_FORM_INPUT_W, h: 18.0 }, clip, view_fit_text(tip, QL_FORM_INPUT_W, TYPE_MICRO, 0), size: TYPE_MICRO, ink: Ink.Faint)
+    let r = ql_editor_template_hint_rect()
+    view_text(mut vs, r, clip, view_fit_text(tip, r.w, TYPE_MICRO, 0), size: TYPE_MICRO, ink: Ink.Faint)
 }
 
 /// Emit semantic UI snapshot controls for the open template form (redacting values in live mode).
@@ -155,7 +203,7 @@ priv fn ui_emit_template_form(st: LauncherState, redact: bool, vs: LauncherViewS
     let first = els.len()
     for i: u64 in 0..n {
         let r = tpl_field_rect(i)
-        let val = if redact { REDACTED_CLIP } else { form.inputs[i].text.clone() }
+        let val = if redact || form.fields[i].secret { REDACTED_CLIP } else { form.inputs[i].text.clone() }
         els.push(UiElement {
             ref_id: "tpl:field:$i",
             role: UiRole.SearchBox,

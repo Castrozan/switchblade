@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "summon_keys_core.h"
+#include "hyperkey_watch_mac.h"
 
 extern char **environ;
 
@@ -68,6 +69,9 @@ static NSString *g_hk_marker;
 static NSString *g_hk_restore;
 static NSString *g_hk_apply;
 static uint64_t g_hk_key;
+static uint32_t g_hk_quick;
+static bool g_hk_has_key;
+static void hk_update_caps_lock(bool toggle);
 static uint64_t g_hk_failure;
 static pid_t g_hk_guard;
 static int g_hk_lease = -1;
@@ -205,18 +209,92 @@ static NSArray *hk_keyboards(IOHIDEventSystemClientRef client) {
     return keyboards;
 }
 
+#define HK_F18_USAGE 0x70000006DULL
+#define HK_KEY_COUNT 4u
+
+static NSNumber *hk_source(uint64_t key) {
+    static const uint64_t sources[HK_KEY_COUNT] = { 0x700000039, 0x7000000E7, 0x7000000E6, 0x7000000E5 };
+    return key < HK_KEY_COUNT ? @(sources[key]) : nil;
+}
+
+static NSArray *hk_source_entries(NSArray *maps, NSNumber *source) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *pair in maps) {
+        if ([pair[@kIOHIDKeyboardModifierMappingSrcKey] isEqual:source]) [out addObject:pair];
+    }
+    return out;
+}
+
+// True when `maps` carries `source -> F18` as its sole entry for `source`.
+static bool hk_maps_source_to_f18(NSArray *maps, NSNumber *source) {
+    if (!maps || !source) return false;
+    NSUInteger count = 0;
+    for (NSDictionary *pair in maps) {
+        if (![pair[@kIOHIDKeyboardModifierMappingSrcKey] isEqual:source]) continue;
+        if (![pair[@kIOHIDKeyboardModifierMappingDstKey] isEqual:@(HK_F18_USAGE)]) return false;
+        count++;
+    }
+    return count == 1;
+}
+
+static NSArray *hk_replace_source(NSArray *maps, NSNumber *source, NSArray *replacement) {
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:maps.count + replacement.count];
+    bool inserted = false;
+    for (NSDictionary *pair in maps) {
+        if ([pair[@kIOHIDKeyboardModifierMappingSrcKey] isEqual:source]) {
+            if (!inserted) {
+                [out addObjectsFromArray:replacement];
+                inserted = true;
+            }
+            continue;
+        }
+        [out addObject:pair];
+    }
+    return out;
+}
+
+static NSString *hk_encode(NSArray *maps) {
+    if (!maps) return nil;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{ @kIOHIDUserKeyUsageMapKey: maps }
+                                                   options:0 error:nil];
+    if (!data || !hk_json_ok(data.bytes, data.length)) return nil;
+    return hk_string(data.bytes, data.length);
+}
+
+// Sorts a valid mapping with unique Src keys by Src so equality and readback
+// sets ignore array order. Invalid maps and maps with duplicate Src keys stay
+// in their original order because HID precedence may depend on order.
+static NSArray *hk_canonical_map(NSArray *maps) {
+    if (!maps || maps.count < 2 || !hk_valid_maps(maps)) return maps;
+    NSMutableSet *seen = [NSMutableSet setWithCapacity:maps.count];
+    for (NSDictionary *pair in maps) {
+        NSNumber *src = pair[@kIOHIDKeyboardModifierMappingSrcKey];
+        if ([seen containsObject:src]) return maps;
+        [seen addObject:src];
+    }
+    return [maps sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@kIOHIDKeyboardModifierMappingSrcKey] compare:b[@kIOHIDKeyboardModifierMappingSrcKey]];
+    }];
+}
+
+static bool hk_maps_equal(NSArray *a, NSArray *b) {
+    if (!a || !b) return false;
+    if ([a isEqual:b]) return true;
+    if (a.count != b.count || !hk_valid_maps(a) || !hk_valid_maps(b)) return false;
+    return [hk_canonical_map(a) isEqual:hk_canonical_map(b)];
+}
+
 // Never accept a valid but unrelated document as proof of the selected key.
 static bool hk_matches(NSArray *maps, NSArray *original, uint64_t key) {
-    static const uint64_t sources[] = { 0x700000039, 0x7000000E7, 0x7000000E6 };
-    if (!maps || !original || key >= 3) return false;
-    NSNumber *source = @(sources[key]);
+    NSNumber *source = hk_source(key);
+    if (!maps || !original || !source) return false;
     NSMutableArray *expected = [NSMutableArray array];
     for (NSDictionary *pair in original) {
         if (![pair[@kIOHIDKeyboardModifierMappingSrcKey] isEqual:source]) [expected addObject:pair];
     }
     [expected addObject:@{ @kIOHIDKeyboardModifierMappingSrcKey: source,
-                           @kIOHIDKeyboardModifierMappingDstKey: @0x70000006D }];
-    return [maps isEqual:expected];
+                           @kIOHIDKeyboardModifierMappingDstKey: @(HK_F18_USAGE) }];
+    return hk_maps_equal(maps, expected);
 }
 
 static NSArray *hk_service_map(IOHIDServiceClientRef svc) {
@@ -228,11 +306,46 @@ static NSArray *hk_service_map(IOHIDServiceClientRef svc) {
 // taken over. Only replace our own mapping, the baseline, or a reset service.
 static bool hk_replaceable(NSArray *maps, NSArray *original) {
     if (!maps) return false;
-    if (!maps.count || [maps isEqual:original]) return true;
-    for (uint64_t key = 0; key < 3; key++) {
+    if (!maps.count || hk_maps_equal(maps, original)) return true;
+    for (uint64_t key = 0; key < HK_KEY_COUNT; key++) {
         if (hk_matches(maps, original, key)) return true;
     }
     return false;
+}
+
+static NSNumber *hk_owned_source(NSArray *before, NSArray *original, bool allow_infer) {
+    if (g_hk_has_key) {
+        NSNumber *src = hk_source(g_hk_key);
+        return hk_maps_source_to_f18(before, src) ? src : nil;
+    }
+    // Crash recovery loads only the baseline marker, not which source key was active.
+    if (!allow_infer || g_hk_apply || !original) return nil;
+    NSNumber *found = nil;
+    for (uint64_t key = 0; key < HK_KEY_COUNT; key++) {
+        NSNumber *src = hk_source(key);
+        if (hk_maps_source_to_f18(before, src) && !hk_maps_source_to_f18(original, src)) {
+            if (found) return nil;
+            found = src;
+        }
+    }
+    return found;
+}
+
+// Computes the per-keyboard target map, preserving unrelated entries added by
+// another app while our own `source -> F18` entry stays intact. Returns nil on conflict.
+static NSArray *hk_target_for_service(NSArray *before, NSArray *maps, NSArray *original, NSNumber *new_source) {
+    if (!before) return nil;
+    if (hk_replaceable(before, original)) return maps;
+    NSNumber *owned = hk_owned_source(before, original, new_source == nil);
+    if (!owned) return nil;
+    if (!new_source) return hk_replace_source(before, owned, hk_source_entries(original, owned));
+    if ([owned isEqual:new_source]) return before;
+    if (![hk_source_entries(before, new_source) isEqual:hk_source_entries(original, new_source)]) return nil;
+    NSArray *restored = hk_replace_source(before, owned, hk_source_entries(original, owned));
+    NSMutableArray *next = [hk_replace_source(restored, new_source, @[]) mutableCopy];
+    [next addObject:@{ @kIOHIDKeyboardModifierMappingSrcKey: new_source,
+                       @kIOHIDKeyboardModifierMappingDstKey: @(HK_F18_USAGE) }];
+    return next;
 }
 
 static NSArray *hk_current(void) {
@@ -244,38 +357,63 @@ static NSArray *hk_current(void) {
     for (id item in keyboards) {
         IOHIDServiceClientRef svc = (__bridge IOHIDServiceClientRef)item;
         NSArray *maps = hk_service_map(svc);
-        if (!maps || (common && ![common isEqual:maps])) {
+        if (!maps || (common && !hk_maps_equal(common, maps))) {
             common = nil;
             break;
         }
-        common = maps;
+        if (!common) common = maps;
     }
     CFRelease(client);
     return common;
 }
 
+static bool hk_readback_matches(NSCountedSet *expected) {
+    IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
+    if (!client) return false;
+    NSArray *keyboards = hk_keyboards(client);
+    if (!keyboards.count) {
+        g_hk_failure = SWITCHBLADE_HYPERKEY_NO_KEYBOARD;
+        CFRelease(client);
+        return false;
+    }
+    NSCountedSet *actual = [NSCountedSet setWithCapacity:keyboards.count];
+    bool valid = true;
+    for (id item in keyboards) {
+        NSArray *maps = hk_service_map((__bridge IOHIDServiceClientRef)item);
+        if (!maps) { valid = false; break; }
+        [actual addObject:hk_canonical_map(maps)];
+    }
+    CFRelease(client);
+    return valid && [actual isEqual:expected];
+}
+
 static void hk_guard_stop(void);
 
-static bool hk_set_mapping(NSString *doc) {
+static bool hk_set_mapping(NSString *doc, NSNumber *new_source) {
     NSArray *maps = hk_decode(doc);
     g_hk_failure = SWITCHBLADE_HYPERKEY_FAILED;
     if (!maps) return false;
-    if ([hk_current() isEqual:maps]) return true;
+    if (hk_maps_equal(hk_current(), maps)) return true;
     if (g_hk_failure == SWITCHBLADE_HYPERKEY_NO_KEYBOARD) return false;
     IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
     if (!client) return false;
     NSArray *keyboards = hk_keyboards(client);
     NSArray *original = hk_decode(g_hk_restore);
-    bool conflict = false;
+    NSCountedSet *expected = [NSCountedSet setWithCapacity:keyboards.count];
+    bool conflict = false, had_extra = false, wrote = false;
     for (id item in keyboards) {
         IOHIDServiceClientRef svc = (__bridge IOHIDServiceClientRef)item;
         NSArray *before = hk_service_map(svc);
-        if (!hk_replaceable(before, original)) {
+        NSArray *target = hk_target_for_service(before, maps, original, new_source);
+        if (!target) {
             conflict = true;
             continue;
         }
-        if (![maps isEqual:before]) {
-            (void)IOHIDServiceClientSetProperty(svc, CFSTR(kIOHIDUserKeyUsageMapKey), (__bridge CFArrayRef)maps);
+        if (!hk_maps_equal(target, maps)) had_extra = true;
+        [expected addObject:hk_canonical_map(target)];
+        if (!hk_maps_equal(target, before)) {
+            (void)IOHIDServiceClientSetProperty(svc, CFSTR(kIOHIDUserKeyUsageMapKey), (__bridge CFArrayRef)target);
+            wrote = true;
         }
     }
     CFRelease(client);
@@ -286,10 +424,12 @@ static bool hk_set_mapping(NSString *doc) {
         return false;
     }
     if (!keyboards.count) return false;
-    if ([hk_current() isEqual:maps]) return true;
+    if (!wrote || hk_readback_matches(expected)) return true;
     if (g_hk_failure == SWITCHBLADE_HYPERKEY_NO_KEYBOARD) return false;
-    bool cli = hk_hidutil_set(doc);
-    if ([hk_current() isEqual:maps]) return true;
+    // Only use the global CLI fallback when every keyboard shares one target map.
+    NSString *cli_doc = expected.count == 1 ? (had_extra ? hk_encode(expected.anyObject) : doc) : nil;
+    bool cli = cli_doc ? hk_hidutil_set(cli_doc) : false;
+    if (cli_doc && hk_readback_matches(expected)) return true;
     IOHIDAccessType access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
     if (access != kIOHIDAccessTypeGranted) g_hk_failure = SWITCHBLADE_HYPERKEY_NEEDS_INPUT;
     os_log_error(hk_log(), "hyperkey: keyboard readback mismatch (cli=%{public}d, listen=%{public}d)", cli, access);
@@ -334,21 +474,25 @@ static bool hk_marker_write(NSString *path, NSString *restore) {
 }
 
 static void hk_release(void) {
+    hk_watch_stop();
     if (g_hk_lease >= 0) close(g_hk_lease);
     g_hk_lease = -1;
     g_hk_marker = nil;
+    g_hk_has_key = false;
 }
 
 static bool hk_restore(void) {
+    hk_watch_stop();
     g_hk_apply = nil;
     atomic_store(&g_hk_consuming, false);
     (void)switchblade_summon_keys_set_hyper(false, false, 0);
     switchblade_summon_keys_request_hyper(false);
     if (g_hk_restore) {
-        if (!hk_set_mapping(g_hk_restore)) return false;
+        if (!hk_set_mapping(g_hk_restore, nil)) return false;
         hk_guard_stop();
         if (unlink(g_hk_marker.fileSystemRepresentation) != 0 && errno != ENOENT) return false;
         g_hk_restore = nil;
+        g_hk_has_key = false;
     }
     hk_release();
     return true;
@@ -395,6 +539,23 @@ static bool hk_latest(uint64_t generation) {
     return latest;
 }
 
+// Re-applies the active mapping after a keyboard arrives or the Mac wakes.
+// Leaves failure teardown to the next poll so a transient attach race does not
+// disarm Hyperkey; clearing g_hk_next_check ensures that poll runs promptly.
+static void hk_repair_active(void) {
+    if (!g_hk_apply || !g_hk_restore || !g_hk_has_key || !atomic_load(&g_hk_consuming)) return;
+    os_unfair_lock_lock(&g_hk_lock);
+    uint64_t generation = g_hk_generation;
+    bool active = !g_hk_busy && g_hk_status == SWITCHBLADE_HYPERKEY_ACTIVE;
+    os_unfair_lock_unlock(&g_hk_lock);
+    if (!active) return;
+    bool ready = AXIsProcessTrusted() && switchblade_session_on_console() && hk_tap_live();
+    if (ready && hk_set_mapping(g_hk_apply, hk_source(g_hk_key))) return;
+    os_unfair_lock_lock(&g_hk_lock);
+    if (g_hk_generation == generation) g_hk_next_check = 0;
+    os_unfair_lock_unlock(&g_hk_lock);
+}
+
 static uint64_t hk_run(uint64_t generation, uint64_t config, NSString *marker, NSString *apply,
                        NSString *restore, bool preparing, NSData **baseline) {
     g_hk_failure = SWITCHBLADE_HYPERKEY_FAILED;
@@ -428,23 +589,29 @@ static uint64_t hk_run(uint64_t generation, uint64_t config, NSString *marker, N
     NSArray *original = hk_decode(restore);
     if (!hk_matches(hk_decode(apply), original, key)) return g_hk_failure;
     if (g_hk_restore) {
-        if (![original isEqual:hk_decode(g_hk_restore)]) return g_hk_failure;
+        if (!hk_maps_equal(original, hk_decode(g_hk_restore))) return g_hk_failure;
     } else {
         // Check for drift since Blood read the snapshot; never overwrite an
         // unknown mapping or write anything without durable undo.
-        if (![original isEqual:hk_current()] || !hk_latest(generation) || !hk_marker_write(marker, restore)) return g_hk_failure;
+        if (!hk_maps_equal(original, hk_current()) || !hk_latest(generation) || !hk_marker_write(marker, restore)) return g_hk_failure;
         g_hk_restore = restore;
         hk_guard_start(restore, marker);
     }
-    if (!hk_latest(generation) || !switchblade_session_on_console() || !hk_tap_live() || !hk_set_mapping(apply)) return g_hk_failure;
+    bool was_caps_no_quick = g_hk_apply && g_hk_has_key && g_hk_key == 0 && g_hk_quick != SK_QUICK_CAPS_LOCK;
+    if (!hk_latest(generation) || !switchblade_session_on_console() || !hk_tap_live() || !hk_set_mapping(apply, hk_source(key))) return g_hk_failure;
+    g_hk_key = key;
+    g_hk_has_key = true;
     bool shift = (config & SWITCHBLADE_HYPERKEY_SHIFT) != 0uLL;
     uint32_t quick = (uint32_t)((config >> 2) & 3uLL);
     if (!AXIsProcessTrusted()) return SWITCHBLADE_HYPERKEY_NEEDS_AX;
     if (!hk_latest(generation) || !switchblade_session_on_console() || !hk_tap_live()) return SWITCHBLADE_HYPERKEY_FAILED;
     atomic_store(&g_hk_consuming, true);
     if (!switchblade_summon_keys_set_hyper(true, shift, quick)) return SWITCHBLADE_HYPERKEY_FAILED;
-    g_hk_key = key;
+    // Clear a Caps Lock latched before remap (e.g. during boot) when no quick-press toggle remains.
+    if (key == 0 && quick != SK_QUICK_CAPS_LOCK && !was_caps_no_quick) hk_update_caps_lock(false);
+    g_hk_quick = quick;
     g_hk_apply = apply;
+    hk_watch_start(hk_queue(), hk_repair_active);
     return SWITCHBLADE_HYPERKEY_ACTIVE;
 }
 
@@ -500,14 +667,14 @@ void switchblade_hyperkey_shutdown(void) {
     dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
 }
 
-static void hk_toggle_caps_lock(void) {
+static void hk_update_caps_lock(bool toggle) {
     io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass));
     if (!svc) return;
     io_connect_t conn = 0;
     if (IOServiceOpen(svc, mach_task_self(), kIOHIDParamConnectType, &conn) == KERN_SUCCESS) {
         bool on = false;
-        if (IOHIDGetModifierLockState(conn, kIOHIDCapsLockState, &on) == KERN_SUCCESS) {
-            (void)IOHIDSetModifierLockState(conn, kIOHIDCapsLockState, !on);
+        if (IOHIDGetModifierLockState(conn, kIOHIDCapsLockState, &on) == KERN_SUCCESS && (toggle || on)) {
+            (void)IOHIDSetModifierLockState(conn, kIOHIDCapsLockState, toggle ? !on : false);
         }
         IOServiceClose(conn);
     }
@@ -516,7 +683,7 @@ static void hk_toggle_caps_lock(void) {
 
 void switchblade_hyperkey_toggle_caps_lock(void) {
     dispatch_async(hk_queue(), ^{
-        if (switchblade_session_on_console()) hk_toggle_caps_lock();
+        if (switchblade_session_on_console()) hk_update_caps_lock(true);
     });
 }
 

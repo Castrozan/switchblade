@@ -545,3 +545,145 @@ test "Create Event seeds trigger text only from an unstaged Root search" {
         assert root_has_staged_create_event(files) && files.query == ""
     }
 }
+
+priv layer CalTestBerlinClock: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } {
+        let secs = dt_floor_div(t.ns, 1_000_000_000)
+        let berlin = DtZone { name: "Berlin", std_offset_s: 3600, rule: DtRule.Eu }
+        dt_offset_at(berlin, secs)
+    }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+test "Create Event preview keeps explicit ranges and shifts elapsed durations across DST" {
+    let now_s = days_from_civil(2027, 3, 15) * DT_DAY_S + 10 * 3600
+    let cet: i64 = 3600
+    provide { CalTestBerlinClock } {
+        let cases = [
+            ("Shift 2027-03-28 01:30-03:30", "01:30–03:30"),
+            ("Shift 2027-10-31 01:30-03:30", "01:30–03:30"),
+            ("Shift 2027-03-29 01:30-03:30", "01:30–03:30"),
+            ("Shift 2027-03-28 01:30 for 2h", "01:30–04:30"),
+            ("Shift 2027-10-31 01:30 for 2h", "01:30–02:30"),
+            ("Shift 2027-03-29 01:30 for 2h", "01:30–03:30"),
+        ]
+        for (q, want) in cases {
+            if parse_calendar_draft(q, now_s, cet) is .Some(d) {
+                let shift = calendar_end_dst_shift_min(d, now_s, cet)
+                assert calendar_time_label(d, shift) == want
+            } else {
+                assert false
+            }
+        }
+        // Synthetic caller offset that disagrees with Clock at now_s stays untouched.
+        if parse_calendar_draft("Shift 2027-03-28 01:30 for 2h", now_s, 0) is .Some(sp) {
+            assert calendar_end_dst_shift_min(sp, now_s, 0) == 0
+        } else {
+            assert false
+        }
+    }
+}
+
+test "Root event row and staged copy text match Create Event DST end time" {
+    let now_s = days_from_civil(2027, 3, 15) * DT_DAY_S + 10 * 3600
+    let cet: i64 = 3600
+    provide { AppTest } {
+        provide { CalTestBerlinClock } {
+            let st = test_launcher(ViewMode.Root, true)
+            st.platform = Platform.MacOS
+            st.rt.tz_offset_s = cet
+            let cases = [
+                ("Shift 2027-03-29 01:30 for 2h", "1:30 AM – 3:30 AM (2h)"),
+                ("Shift 2027-03-28 01:30 for 2h", "1:30 AM – 4:30 AM (2h)"),
+                ("Shift 2027-10-31 01:30 for 2h", "1:30 AM – 2:30 AM (2h)"),
+                ("Shift 2027-03-28 01:30-03:30", "1:30 AM – 3:30 AM (2h)"),
+            ]
+            for (body, want_time) in cases {
+                let q = "create event $body"
+                let ctx = app_build_root_query_ctx(st, q, SearchScope.Root, 12, now_s, DevToolMemo {})
+                let rows = build_root_rows(CatalogIndex.new(), SearchIndex.from_entries([]), builtin_commands(), [], [], [], [], [], UsageStore.new(), OverrideStore.new(), q, SearchScope.Root, ctx)
+                assert rows.len() >= 1 && rows[0].kind is DisplayRowKind.CalendarCreate
+                assert rows[0].subtitle.contains(want_time)
+                assert rows[0].copy_text.contains(want_time)
+
+                let staged = test_launcher(ViewMode.Root, true)
+                staged.platform = Platform.MacOS
+                staged.rt.tz_offset_s = cet
+                staged.input.active_arg = .Some(StagedRootArg.CreateEvent { origin: .None, preview: CalendarPreview {} })
+                staged.query = body.clone()
+                app_rebuild_calendar_preview(mut staged, now_s)
+                assert staged.rows.len() == 1 && staged.rows[0].copy_text.contains(want_time)
+            }
+        }
+    }
+}
+
+test "Windows passive unavailable from closed Outlook does not block Join or Create Event (#1866)" {
+    provide { std.sys.Host } {
+        provide { AppTest } {
+            let host = HostHandle { raw: 0 }
+            let vs = LauncherViewState.new()
+            let now_s = now_epoch_s()
+
+            // Launch/summon background refresh (allow_launch: false) gets unavailable while Outlook is closed.
+            let join_ok = test_launcher(ViewMode.Root, false)
+            join_ok.platform = Platform.Windows
+            app_refresh_widget_data(mut join_ok, host, now_s, true)
+            assert join_ok.live.schedule.pending_passive
+            app_apply_schedule_ready(mut join_ok, mut vs, host, "STATUS\tunavailable\n", now_s, 1000)
+            assert join_ok.live.schedule.status is ScheduleStatus.Unavailable
+            assert join_ok.live.schedule.passive_unavailable
+            assert !join_ok.live.schedule.is_confirmed_unavailable(Platform.Windows)
+
+            // Join Next Meeting retries with allow_launch: true instead of refusing immediately.
+            app_join_next_meeting(mut join_ok, mut vs, host, 2000)
+            assert join_ok.live.pending_join_next
+            assert !join_ok.live.schedule.pending_passive
+            assert !join_ok.live.schedule.passive_unavailable
+            assert join_ok.overlay.toast == "Checking Calendar…"
+            app_apply_schedule_ready(mut join_ok, mut vs, host, "STATUS\tok\n", now_s + 1, 3000)
+            assert !join_ok.live.pending_join_next
+            assert join_ok.overlay.toast == "No upcoming meetings with a link"
+
+            // When Outlook truly is missing, the allow_launch: true reply confirms unavailable without looping.
+            let join_missing = test_launcher(ViewMode.Root, false)
+            join_missing.platform = Platform.Windows
+            app_refresh_widget_data(mut join_missing, host, now_s, true)
+            app_apply_schedule_ready(mut join_missing, mut vs, host, "STATUS\tunavailable\n", now_s, 1000)
+            app_join_next_meeting(mut join_missing, mut vs, host, 2000)
+            assert join_missing.live.pending_join_next
+            app_apply_schedule_ready(mut join_missing, mut vs, host, "STATUS\tunavailable\n", now_s + 1, 3000)
+            assert !join_missing.live.pending_join_next
+            assert join_missing.live.schedule.is_confirmed_unavailable(Platform.Windows)
+            assert join_missing.overlay.toast == sched_unavailable_toast(Platform.Windows)
+
+            // A later passive background read does not downgrade a confirmed unavailable state.
+            app_refresh_widget_data(mut join_missing, host, now_s + 3600, true)
+            assert !join_missing.live.schedule.pending_passive
+            app_apply_schedule_ready(mut join_missing, mut vs, host, "STATUS\tunavailable\n", now_s + 3600, 4000)
+            assert join_missing.live.schedule.is_confirmed_unavailable(Platform.Windows)
+
+            // Create Event stages and attempts submission after a passive unavailable; code 5 confirms missing.
+            let create_st = test_launcher(ViewMode.Root, false)
+            create_st.platform = Platform.Windows
+            app_refresh_widget_data(mut create_st, host, now_s, true)
+            app_apply_schedule_ready(mut create_st, mut vs, host, "STATUS\tunavailable\n", now_s, 1000)
+            app_stage_create_event(mut create_st, mut vs, host, 2000)
+            assert root_has_staged_create_event(create_st)
+            assert create_st.overlay.toast == ""
+            app_set_query_plain(mut create_st, "lunch tomorrow 1pm")
+            app_rebuild_calendar_preview(mut create_st, now_s)
+            app_submit_create_event(mut create_st, mut vs, host, 3000)
+            assert create_st.overlay.toast != sched_unavailable_toast(Platform.Windows)
+            app_on_schedule_create_done(mut create_st, mut vs, host, 5, 4000)
+            assert create_st.overlay.toast == sched_unavailable_toast(Platform.Windows)
+            assert create_st.live.schedule.is_confirmed_unavailable(Platform.Windows)
+            app_clear_staged_root_args(mut create_st)
+            app_stage_create_event(mut create_st, mut vs, host, 5000)
+            assert !root_has_staged_create_event(create_st)
+            assert create_st.overlay.toast == sched_unavailable_toast(Platform.Windows)
+        }
+    }
+}

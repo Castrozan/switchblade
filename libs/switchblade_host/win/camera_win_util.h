@@ -42,9 +42,57 @@ static inline int sbcam_privacy_policy_decision(uint32_t value) {
     return SBCAM_PRIVACY_USER_CONTROL;
 }
 
-/// ConsentStore strings are "Allow" or "Deny" (case-insensitive); anything else is not a denial.
+/// ConsentStore strings are "Allow" or "Deny" (case-insensitive ASCII); anything else is not a denial.
 static inline bool sbcam_privacy_value_denied(const wchar_t *value) {
-    return value && _wcsicmp(value, L"Deny") == 0;
+    if (!value) return false;
+    static const wchar_t k_deny[4] = { L'd', L'e', L'n', L'y' };
+    for (size_t i = 0u; i < 4u; i++) {
+        wchar_t c = value[i];
+        if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+        if (c != k_deny[i]) return false;
+    }
+    return value[4] == 0;
+}
+
+/// Combine AppPrivacy policy with the three HKCU ConsentStore\webcam `Value` strings:
+/// parent `webcam` ("Let apps access your camera"), `webcam\NonPackaged` ("Let desktop apps
+/// access your camera"), and per-exe `webcam\NonPackaged\<exe>`. Pass NULL for absent values.
+/// Force-deny and force-allow policies win; under user control, any "Deny" blocks capture.
+static inline bool sbcam_privacy_allows(
+    int policy_decision,
+    const wchar_t *global_value,
+    const wchar_t *nonpackaged_value,
+    const wchar_t *per_app_value
+) {
+    if (policy_decision == SBCAM_PRIVACY_FORCE_DENY) return false;
+    if (policy_decision == SBCAM_PRIVACY_FORCE_ALLOW) return true;
+    if (sbcam_privacy_value_denied(global_value)) return false;
+    if (sbcam_privacy_value_denied(nonpackaged_value)) return false;
+    if (sbcam_privacy_value_denied(per_app_value)) return false;
+    return true;
+}
+
+// Standard COM/Win32 HRESULT codes used without pulling in <windows.h>.
+#define SBCAM_HR_E_FAIL         ((int32_t)0x80004005u)
+#define SBCAM_HR_E_ACCESSDENIED ((int32_t)0x80070005u)
+
+/// True when a Media Foundation/COM HRESULT means Windows denied camera access
+/// (E_ACCESSDENIED and HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) are both 0x80070005).
+static inline bool sbcam_is_access_denied(int32_t hr) {
+    return hr == SBCAM_HR_E_ACCESSDENIED;
+}
+
+/// Preserve a failed COM open HRESULT (such as E_ACCESSDENIED from IMFActivate::ActivateObject or
+/// MFCreateSourceReaderFromMediaSource); only synthesize E_FAIL when a call succeeded with a NULL
+/// output pointer.
+static inline int32_t sbcam_open_hresult(int32_t hr, bool has_object) {
+    if (hr < 0) return hr;
+    return has_object ? hr : SBCAM_HR_E_FAIL;
+}
+
+/// Map a failed camera open, format, or ReadSample HRESULT to the UI status code.
+static inline uint32_t sbcam_failure_status(int32_t hr) {
+    return sbcam_is_access_denied(hr) ? SBCAM_STATUS_DENIED : SBCAM_STATUS_NO_CAMERA;
 }
 
 /// The next device index, wrapping both forwards and backwards without dividing by zero.
