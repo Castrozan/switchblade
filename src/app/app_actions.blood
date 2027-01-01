@@ -63,12 +63,6 @@ priv fn app_refresh_clip_keep_local(mut st: LauncherState, keep: Option<ClipId>,
     app_apply_clip_indices(mut st, move indices, keep)
 }
 
-/// Same refresh with an explicit clock and fixed offset for pure callers.
-priv fn app_refresh_clip_keep_at(mut st: LauncherState, keep: Option<ClipId>, now_s: i64) {
-    let indices = ClipboardHistory.filter_by_at(st.clipboard, st.query, st.input.clip_filter, now_s, st.rt.tz_offset_s)
-    app_apply_clip_indices(mut st, move indices, keep)
-}
-
 /// Paste `text` into the app Switchblade was summoned over and hide. Without the Accessibility grant the
 /// primer opens instead (with `text` on the clipboard); when the paste itself fails `text` is copied
 /// and the toast says so. `label` names the text in toasts; demo and headless runs only toast.

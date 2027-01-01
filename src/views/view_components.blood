@@ -524,8 +524,3 @@ priv fn mini_keycaps_w_for(label: str, linux: bool) -> f32 needs { TextMeasure }
     for k in keys { total = total + mini_keycap_w(view_key_label(linux, k)) }
     if keys.len() > 1 { total + (keys.len() - 1).to_f32() * MINI_KEYCAP_GAP } else { total }
 }
-
-/// The width `view_emit_mini_keycaps` draws `label` at on macOS.
-priv fn mini_keycaps_w(label: str) -> f32 needs { TextMeasure } {
-    mini_keycaps_w_for(label, false)
-}

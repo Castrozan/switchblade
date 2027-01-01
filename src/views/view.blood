@@ -98,11 +98,6 @@ priv fn view_ask_hint_w_for(linux_keys: bool) -> f32 needs { TextMeasure } {
     20.0 + view_text_w("Ask", TYPE_UI, 1) + 6.0 + footer_keycap_w(view_key_label(linux_keys, "⇥"))
 }
 
-/// Width of the top-right `Ask ⇥` hint on macOS.
-priv fn view_ask_hint_w() -> f32 needs { TextMeasure } {
-    view_ask_hint_w_for(false)
-}
-
 /// The `Ask ⇥` hint in the search row, ending flush at `PANEL_W - SPINE_X` and centred on the
 /// search text's line.
 priv fn view_emit_ask_hint(mut vs: LauncherViewState, full_clip: ui.Rect) needs { TextMeasure } {

@@ -2,6 +2,11 @@
 /// `view_emit_root_row` in `view.blood`).
 namespace switchblade
 
+/// The width `view_emit_mini_keycaps` draws `label` at on macOS.
+priv fn mini_keycaps_w(label: str) -> f32 needs { TextMeasure } {
+    mini_keycaps_w_for(label, false)
+}
+
 priv fn vrt_file(title: str, subtitle: str, kind_label: str) -> DisplayRow {
     DisplayRow {
         kind: DisplayRowKind.Entry,

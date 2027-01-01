@@ -1,6 +1,12 @@
 /// Persistence round-trip tests for `SWITCHBLADE_CLIP_V2` in `clipboard_store.blood`.
 namespace switchblade
 
+/// Same refresh with an explicit clock and fixed offset for pure callers.
+priv fn app_refresh_clip_keep_at(mut st: LauncherState, keep: Option<ClipId>, now_s: i64) {
+    let indices = ClipboardHistory.filter_by_at(st.clipboard, st.query, st.input.clip_filter, now_s, st.rt.tz_offset_s)
+    app_apply_clip_indices(mut st, move indices, keep)
+}
+
 test "encode_tsv writes a header and one escaped line per clip" {
     let h: ClipboardHistory = clip_test_history()
     assert ClipboardHistory.record(mut h, "a\tb\\c\nd\re", 5)

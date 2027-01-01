@@ -21,11 +21,6 @@ priv fn emoji_list_viewport_ex(count: u64, has_draft: bool) -> ListViewport {
     ListViewport.standard_ex(top, (count + EMOJI_COLS - 1) / EMOJI_COLS, row_h: EMOJI_TILE_H + EMOJI_GAP, tail_gap: EMOJI_GAP)
 }
 
-@budget(max_heap_allocs: 0)
-priv fn emoji_list_viewport(count: u64) -> ListViewport {
-    emoji_list_viewport_ex(count, false)
-}
-
 /// The label in the Camera view's bottom-left pill: the toast while one shows, else the active camera.
 priv fn cam_device_label(cam: CameraState, toast: str) -> str {
     if toast.len() > 0 { toast.clone() } else if cam.device_name.len() > 0 { cam.device_name.clone() } else { "Camera" }

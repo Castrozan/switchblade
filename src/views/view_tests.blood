@@ -3,6 +3,11 @@
 /// header pills, the selection surface, the empty state and the permission primer.
 namespace switchblade
 
+/// Width of the top-right `Ask ⇥` hint on macOS.
+priv fn view_ask_hint_w() -> f32 needs { TextMeasure } {
+    view_ask_hint_w_for(false)
+}
+
 /// Echoes the font size it is asked to measure at, in sixteenths of a point.
 pub layer SizeEchoMeasure: TextMeasure {
     fn width_pt(text: str, size_x16: u64, weight: u64) -> f32 { size_x16.to_f32() }

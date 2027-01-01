@@ -3,6 +3,11 @@
 /// auto-hide scrollbar, and the Root footer label.
 namespace switchblade
 
+@budget(max_heap_allocs: 0)
+priv fn emoji_list_viewport(count: u64) -> ListViewport {
+    emoji_list_viewport_ex(count, false)
+}
+
 test "design system locks equidistant 12 pt frame, concentric radii (⌘K popover included), and bottommost crisp landing" {
     assert INSET_OUTER == 12.0 && SPINE_X == INSET_OUTER + PAD_INNER
     assert RADIUS_INNER == PANEL_RADIUS - INSET_OUTER
